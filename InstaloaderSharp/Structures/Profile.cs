@@ -691,6 +691,19 @@ namespace InstaloaderSharp
             if (Username != _context.Username)
                 throw new LoginRequiredException(string.Format("Login as {0} required to get that profile's saved posts.", Username));
 
+            // Instaloader's GraphQL query below is redirected to Instagram's home page for some accounts (also in
+            // Instaloader 4.16.1); it is used when the app does not answer, and with --no-iphone.
+            if (_context.IphoneSupport && _context.IsLoggedIn)
+            {
+                try
+                {
+                    return new NodeIterator<Post>(_context, SavedPostsPath, LoadSavedPostsPage, SavedPostFromIphoneItem);
+                }
+                catch (Exception err) when (err is QueryReturnedBadRequestException || err is ConnectionException)
+                {
+                    _context.Error(string.Format("Unable to fetch the saved posts from the app: {0}", err.Message));
+                }
+            }
             return new NodeIterator<Post>(
                 _context,
                 "f883d95537fbcd400f466f63d42bd8a1",
@@ -698,6 +711,71 @@ namespace InstaloaderSharp
                 n => new Post(_context, n),
                 new JObject { { "id", Userid } },
                 string.Format("https://www.instagram.com/{0}/", Username));
+        }
+
+        private const string SavedPostsPath = "api/v1/feed/saved/posts/";
+
+        /// <summary>A page of the app's list of the saved posts, in the form of a GraphQL connection.</summary>
+        /// <param name="after">The cursor of the page, or null for the first page.</param>
+        private JObject LoadSavedPostsPage(string after)
+        {
+            var cursors = new HashSet<string>(StringComparer.Ordinal);
+            while (true)
+            {
+                if (after != null)
+                    cursors.Add(after);
+                JObject page = _context.GetIphoneJson(SavedPostsPath,
+                                                      after == null ? new JObject() : new JObject { { "max_id", after } });
+                var edges = new JArray();
+                foreach (JToken item in page.Get("items").Or(new JArray()).AsIterable())
+                {
+                    var media = item.Get("media") as JObject;
+                    if (media != null)
+                        edges.Add(new JObject { { "node", media } });
+                    else
+                        _context.Error(string.Format("The saved posts contain an item that is not a post, skipped ({0}).",
+                                                     string.Join(", ", ((JObject)item).Keys)));
+                }
+                bool more = page.Get("more_available").Or(false).Truthy;
+                JToken next = page.Get("next_max_id").Or(null);
+                string cursor = more && next != null ? Python.PyStr.Str(next) : null;
+                if (more && (cursor == null || cursors.Contains(cursor)))
+                {
+                    // Going on would list the same posts again, and stopping silently would miss posts.
+                    _context.Error("Instagram has more saved posts, but does not tell how to load them. Not all saved posts are downloaded.");
+                    cursor = null;
+                }
+                // NodeIterator ends at an empty page, although further pages may follow.
+                if (edges.Count == 0 && cursor != null)
+                {
+                    after = cursor;
+                    continue;
+                }
+                return new JObject
+                {
+                    { "edges", edges },
+                    {
+                        "page_info", new JObject
+                        {
+                            { "has_next_page", cursor != null },
+                            { "end_cursor", cursor }
+                        }
+                    }
+                };
+            }
+        }
+
+        private Post SavedPostFromIphoneItem(JObject media)
+        {
+            try
+            {
+                return Post.FromIphoneStruct(_context, media);
+            }
+            catch (PyKeyError)
+            {
+                // A field is missing: load the post's details, with a request of its own.
+                return Post.FromShortcode(_context, (string)media["code"]);
+            }
         }
 
         /// <summary>

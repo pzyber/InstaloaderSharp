@@ -33,6 +33,9 @@ namespace InstaloaderSharp.Tests
         private static readonly List<string> Requests = new List<string>();
         private static Func<string, HttpListenerResponse, string> _answer;
 
+        /// <summary>If set, answers the requests instead of _answer.</summary>
+        private static Func<HttpListenerRequest, string> _answerRequest;
+
         [ClassInitialize]
         public static void StartServer(TestContext context)
         {
@@ -69,7 +72,7 @@ namespace InstaloaderSharp.Tests
                 string path = ctx.Request.Url.AbsolutePath;
                 lock (Requests)
                     Requests.Add(path);
-                string body = _answer(path, ctx.Response) ?? "";
+                string body = (_answerRequest != null ? _answerRequest(ctx.Request) : _answer(path, ctx.Response)) ?? "";
                 ctx.Response.ContentType = body.StartsWith("<") ? "text/html" : "application/json";
                 byte[] bytes = Encoding.UTF8.GetBytes(body);
                 ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
@@ -82,6 +85,7 @@ namespace InstaloaderSharp.Tests
         {
             lock (Requests)
                 Requests.Clear();
+            _answerRequest = null;
             Session.SendToForTests = url => _base + url.Substring("https://".Length);
         }
 
@@ -262,6 +266,160 @@ namespace InstaloaderSharp.Tests
             context.Username = "someuser";
             Assert.AreEqual("someuser", Profile.OwnProfile(context).Username);
             AssertRequests(HomePage, "/www.instagram.com/graphql/query");
+        }
+
+        private const string SavedPosts = "/i.instagram.com/api/v1/feed/saved/posts/";
+
+        private static string SavedItem(string code, string extra = "\"has_liked\":false,\"like_count\":1,")
+        {
+            return "{\"media\":{\"pk\":\"1825668768391764808\",\"code\":\"" + code + "\",\"media_type\":1,\"taken_at\":1531856698," +
+                   extra + "\"image_versions2\":{\"candidates\":[{\"url\":\"https://x/" + code + ".jpg\"}]}," +
+                   "\"user\":{\"pk\":\"25025320\",\"username\":\"otheruser\",\"is_private\":false,\"full_name\":\"O\"," +
+                   "\"profile_pic_url\":\"https://x/p.jpg\"}}}";
+        }
+
+        private static string SavedPage(string items, string nextMaxId, bool? more = null)
+        {
+            return "{\"items\":[" + items + "],\"num_results\":1,\"more_available\":" + ((more ?? nextMaxId != null) ? "true" : "false") +
+                   (nextMaxId != null ? ",\"next_max_id\":\"" + nextMaxId + "\"" : "") + ",\"status\":\"ok\"}";
+        }
+
+        /// <summary>The pages of the saved posts by their cursor, "" for the first page.</summary>
+        private static void AnswerSavedPages(Dictionary<string, string> pages)
+        {
+            _answerRequest = request => pages[request.QueryString["max_id"] ?? ""];
+            _answer = (path, response) => "{}";
+        }
+
+        private static Profile OwnProfileOf(InstaloaderContext context)
+        {
+            context.Username = "someuser";
+            return new Profile(context, new JObject { { "id", "1234" }, { "username", "someuser" } });
+        }
+
+        [TestMethod]
+        public void SavedPostsComeFromTheApp()
+        {
+            AnswerSavedPages(new Dictionary<string, string>
+            {
+                { "", SavedPage(SavedItem("AAA") + "," + SavedItem("BBB"), "c1") },
+                { "c1", SavedPage("", "c2") }, // an empty page must not end the list
+                { "c2", SavedPage(SavedItem("CCC"), null) }
+            });
+            InstaloaderContext context = WithSessionCookies();
+            List<Post> posts = OwnProfileOf(context).GetSavedPosts().ToList();
+            CollectionAssert.AreEqual(new[] { "AAA", "BBB", "CCC" }, posts.Select(p => p.Shortcode).ToList());
+            Assert.AreEqual("https://x/CCC.jpg", posts[2].Url);
+            Assert.AreEqual("otheruser", posts[2].OwnerUsername);
+            AssertRequests(SavedPosts, SavedPosts, SavedPosts);
+            Assert.AreEqual(0, context.ErrorLog.Count, string.Join(" | ", context.ErrorLog));
+        }
+
+        [TestMethod]
+        public void SavedPostsAreEmpty()
+        {
+            AnswerSavedPages(new Dictionary<string, string> { { "", "{\"num_results\":0,\"more_available\":false,\"status\":\"ok\"}" } });
+            Assert.AreEqual(0, OwnProfileOf(WithSessionCookies()).GetSavedPosts().Count());
+            AssertRequests(SavedPosts);
+        }
+
+        [TestMethod]
+        public void SavedPostsResume()
+        {
+            AnswerSavedPages(new Dictionary<string, string>
+            {
+                { "", SavedPage(SavedItem("AAA") + "," + SavedItem("BBB"), "c1") },
+                { "c1", SavedPage(SavedItem("CCC"), null) }
+            });
+            NodeIterator<Post> interrupted = OwnProfileOf(WithSessionCookies()).GetSavedPosts();
+            Assert.IsTrue(interrupted.MoveNext() && interrupted.MoveNext());
+            FrozenNodeIterator frozen = FrozenNodeIterator.FromDict(
+                PyJson.Loads(PyJson.Dumps(interrupted.Freeze().AsDict())).AsObject());
+            NodeIterator<Post> resumed = OwnProfileOf(WithSessionCookies()).GetSavedPosts();
+            Assert.AreEqual(interrupted.Magic, resumed.Magic);
+            resumed.Thaw(frozen);
+            // The item at which it was interrupted is repeated.
+            CollectionAssert.AreEqual(new[] { "BBB", "CCC" }, resumed.Select(p => p.Shortcode).ToList());
+        }
+
+        [TestMethod]
+        public void SavedPostsThatCannotBeListedAreReported()
+        {
+            foreach (string page in new[]
+                     {
+                         SavedPage(SavedItem("AAA") + ",{\"other\":{}}", null), // an item that is not a post
+                         SavedPage(SavedItem("AAA"), null, more: true) // no cursor
+                     })
+            {
+                AnswerSavedPages(new Dictionary<string, string> { { "", page } });
+                InstaloaderContext context = WithSessionCookies();
+                Assert.AreEqual("AAA", OwnProfileOf(context).GetSavedPosts().Single().Shortcode);
+                Assert.AreEqual(1, context.ErrorLog.Count, page);
+            }
+            // The cursor of the page itself would repeat the page forever.
+            AnswerSavedPages(new Dictionary<string, string>
+            {
+                { "", SavedPage(SavedItem("AAA"), "c1") }, { "c1", SavedPage(SavedItem("BBB"), "c1") }
+            });
+            InstaloaderContext repeating = WithSessionCookies();
+            Assert.AreEqual(2, OwnProfileOf(repeating).GetSavedPosts().Count());
+            Assert.AreEqual(1, repeating.ErrorLog.Count);
+        }
+
+        [TestMethod]
+        public void SavedPostWithMissingFieldsIsLoadedFromItsDetails()
+        {
+            _answerRequest = request => request.Url.AbsolutePath == SavedPosts ? SavedPage(SavedItem("BlWFBJxhBtI", ""), null)
+                : request.Url.AbsolutePath == HomePage ? LoggedInHome
+                : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Media + "]}},\"status\":\"ok\"}";
+            InstaloaderContext context = WithSessionCookies();
+            Assert.AreEqual("hello", OwnProfileOf(context).GetSavedPosts().Single().Caption);
+            AssertRequests(SavedPosts, HomePage, "/www.instagram.com/graphql/query");
+        }
+
+        [TestMethod]
+        public void SavedPostsFallBackToTheQuery()
+        {
+            const string answer = "{\"data\":{\"user\":{\"edge_saved_media\":{\"count\":0,\"edges\":[],\"page_info\":" +
+                                  "{\"has_next_page\":false,\"end_cursor\":null}}}},\"status\":\"ok\"}";
+            _answer = (path, response) =>
+            {
+                if (path != SavedPosts)
+                    return answer;
+                response.StatusCode = 404;
+                return "{}";
+            };
+            InstaloaderContext context = WithSessionCookies();
+            Assert.AreEqual(0, OwnProfileOf(context).GetSavedPosts().Count());
+            AssertRequests(SavedPosts, "/www.instagram.com/graphql/query");
+            Assert.AreEqual(1, context.ErrorLog.Count);
+
+            lock (Requests)
+                Requests.Clear();
+            Assert.AreEqual(0, OwnProfileOf(WithSessionCookies(iphoneSupport: false)).GetSavedPosts().Count());
+            AssertRequests("/www.instagram.com/graphql/query");
+        }
+
+        [TestMethod]
+        public void DownloadingSavedPostsDoesNotLoadTheOwnProfile()
+        {
+            AnswerSavedPages(new Dictionary<string, string> { { "", SavedPage(SavedItem("AAA"), null) } });
+            var loader = new Instaloader(sleep: false, quiet: true, maxConnectionAttempts: 1);
+            loader.Context.UpdateCookies(new[]
+            {
+                new KeyValuePair<string, string>("sessionid", "1234%3Aabc%3A1"),
+                new KeyValuePair<string, string>("ds_user_id", "1234"),
+                new KeyValuePair<string, string>("csrftoken", "token")
+            });
+            loader.Context.Username = "someuser";
+            var seen = new List<string>();
+            loader.DownloadSavedPosts(postFilter: post =>
+            {
+                seen.Add(post.Shortcode);
+                return false;
+            });
+            CollectionAssert.AreEqual(new[] { "AAA" }, seen);
+            AssertRequests(SavedPosts);
         }
 
         [TestMethod]

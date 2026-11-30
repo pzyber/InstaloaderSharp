@@ -14,7 +14,7 @@ InstaloaderSharp is a C# / .NET Framework version of [Instaloader](https://githu
 Downloads made by one program can be updated by the other, in either order:
 
 - Files that one program downloaded are recognized by the other (`... exists`), because both give them the same names and modification times.
-- A download interrupted in one program can be [resumed](Interrupting-and-resuming) in the other.
+- A download interrupted in one program can be [resumed](Interrupting-and-resuming) in the other, except `:saved`.
 - A `--latest-stamps` file written by one program is used by the other.
 - A login saved by one program is used by the other, because both keep their session files in `%LOCALAPPDATA%\Instaloader`.
 

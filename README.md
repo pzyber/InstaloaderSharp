@@ -529,6 +529,10 @@ so resume files get saved), and the `with` context managers are methods taking a
   https://www.instagram.com/"*), so that it downloads no stories or highlights for them. Instaloader's queries are
   still used when the app does not answer, and with `--no-iphone`. Since the items come from the app, their saved
   metadata has fewer GraphQL fields; the app's complete item is in `iphone_struct`, as before.
+* Saved posts (`:saved`) are loaded from the app's list (`api/v1/feed/saved/posts/`), without loading the own
+  profile first. Instaloader uses a GraphQL query that Instagram redirects to its home page for some accounts (also
+  in 4.16.1); it is still used when the app does not answer, and with `--no-iphone`. An interrupted `:saved`
+  download cannot be resumed with Instaloader, or the other way round.
 * Highlights whose items Instagram refuses to list with Instaloader's query (400 "invalid request") are
   downloaded too. If retrieving one highlight fails, the other highlights are downloaded; Instaloader stops
   downloading the profile's highlights then.

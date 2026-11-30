@@ -1784,7 +1784,11 @@ namespace InstaloaderSharp
         {
             RequiresLogin();
             Context.Log("Retrieving saved posts...");
-            NodeIterator<Post> nodeIterator = Profile.OwnProfile(Context).GetSavedPosts();
+            // The list needs the own ID and username only, which are known. Instaloader loads the own profile.
+            Profile ownProfile = Context.UserId.IsNone()
+                ? Profile.OwnProfile(Context)
+                : new Profile(Context, new JObject { { "id", Context.UserId }, { "username", Context.Username } });
+            NodeIterator<Post> nodeIterator = ownProfile.GetSavedPosts();
             PostsDownloadLoop(nodeIterator, ":saved", fastUpdate, postFilter, maxCount: maxCount, totalCount: nodeIterator.Count);
         }
 
