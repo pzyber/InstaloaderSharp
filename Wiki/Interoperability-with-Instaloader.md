@@ -31,7 +31,7 @@ Compatibility is a goal that is tested carefully, but it is difficult to guarant
 | Pictures, videos, captions, `id` files | | Should be byte-identical, with the same file names and modification times |
 | Comments (`*_comments.json`), geotags (`*_location.txt`) | JSON, text | Should be the same format, and comments are merged in the same way |
 
-Metadata and resume files record the Instaloader version they were written with. InstaloaderSharp writes `"version": "4.16"`, the Instaloader version it targets, not its own version, so its files should be identical to Instaloader's. The formats are described in [File formats](File-formats).
+Metadata and resume files record the Instaloader version they were written with. InstaloaderSharp writes `"version": "4.16.1"`, the Instaloader version it targets, not its own version, so its files should be identical to Instaloader's. The formats are described in [File formats](File-formats).
 
 ## The command line
 

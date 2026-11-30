@@ -168,7 +168,7 @@ namespace InstaloaderSharp
         /// Version of Python Instaloader that this is a port of. It is written into the "instaloader" section of
         /// JSON metadata and resume files, so that they are identical to the ones written by Python Instaloader.
         /// </summary>
-        public const string InstaloaderVersion = "4.16";
+        public const string InstaloaderVersion = "4.16.1";
 
         #region module-level functions
 

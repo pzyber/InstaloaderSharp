@@ -24,6 +24,9 @@ namespace InstaloaderSharp
         private bool? _hasPublicStory;
         private JObject _node;
         private bool _hasFullMetadata;
+
+        /// <summary>The profile's data embedded in its page, including its first posts, if loaded from there logged out.</summary>
+        private JObject _pageUser;
         private JObject _iphoneStruct;
 
         public Profile(InstaloaderContext context, JObject node)
@@ -56,35 +59,21 @@ namespace InstaloaderSharp
             // with HTTP 400 for some professional profiles, and with HTTP 401 or 429 for some
             // sessions, both anonymously and when logged in.
             string path = string.Format("{0}/", Python.PyStr.Lower(username));
-            List<JObject> page;
+            JObject user;
             try
             {
-                page = context.GetPageData(path);
-            }
-            catch (QueryReturnedNotFoundException)
-            {
-                page = new List<JObject>();
+                user = LoadPageUser(context, path);
             }
             catch (Exception ex) when (ex is ConnectionException || ex is LoginRequiredException)
             {
                 // Logged in, the page with the session follows below.
                 if (!context.IsLoggedIn)
                     throw;
-                page = new List<JObject>();
+                user = null;
             }
-            // The page embeds two queries for the profile: one for its details and one for its posts.
-            var user = new JObject();
-            foreach (JObject data in page)
+            if (user != null)
             {
-                JToken part = data.Get("xig_user_by_username").Or(new JObject());
-                user.Update(part.AsObject());
-            }
-            if (user.Get("pk").Or(null) != null)
-            {
-                user.Pop("polaris_ordered_timeline_connection");
-                // The page's "id" is not the user ID, which is "pk".
-                JObject node = user.Copy();
-                node["id"] = user["pk"];
+                JObject node = NodeFromPageUser(user);
                 if (context.IsLoggedIn)
                 {
                     // The page shows the profile as a logged-out visitor sees it. Leave the missing
@@ -96,6 +85,8 @@ namespace InstaloaderSharp
                 // query refuse logged-out requests, so do not let missing fields fall back to them.
                 var profile = new Profile(context, NormalizeProfileData(node));
                 profile._hasFullMetadata = true;
+                // The page also contains the first posts, for GetPosts().
+                profile._pageUser = user;
                 return profile;
             }
 
@@ -115,6 +106,43 @@ namespace InstaloaderSharp
             }
 
             throw new ProfileNotExistsException(string.Format("Profile {0} does not exist.", username));
+        }
+
+        /// <summary>
+        /// The user data that a profile page embeds for logged-out visitors, including the profile's first posts, or
+        /// null if it contains no profile.
+        /// </summary>
+        /// <param name="context">The context to load the page with.</param>
+        /// <param name="path">Path of the profile page, e.g. "instagram/".</param>
+        private static JObject LoadPageUser(InstaloaderContext context, string path)
+        {
+            List<JObject> page;
+            try
+            {
+                page = context.GetPageData(path);
+            }
+            catch (QueryReturnedNotFoundException)
+            {
+                return null;
+            }
+            // The page embeds two queries for the profile: one for its details and one for its posts.
+            var user = new JObject();
+            foreach (JObject data in page)
+            {
+                JToken part = data.Get("xig_user_by_username").Or(new JObject());
+                user.Update(part.AsObject());
+            }
+            return user.Get("pk").Or(null) != null ? user : null;
+        }
+
+        /// <summary>The profile's node, without its posts, from the user data of its page.</summary>
+        private static JObject NodeFromPageUser(JObject user)
+        {
+            JObject node = user.Copy();
+            node.Pop("polaris_ordered_timeline_connection");
+            // The page's "id" is not the user ID, which is "pk".
+            node["id"] = user["pk"];
+            return node;
         }
 
         /// <summary>
@@ -179,7 +207,7 @@ namespace InstaloaderSharp
         }
 
         /// <summary>Variables of the web app's GraphQL profile query (PolarisProfilePageContentQuery) for a user ID.</summary>
-        private static JObject ProfileQueryVariables(JToken userId)
+        internal static JObject ProfileQueryVariables(JToken userId)
         {
             return new JObject
             {
@@ -210,9 +238,11 @@ namespace InstaloaderSharp
         /// <summary>Return own profile if logged-in.</summary>
         public static Profile OwnProfile(InstaloaderContext context)
         {
-            if (!context.IsLoggedIn)
+            if (!context.IsLoggedIn || context.UserId.IsNone())
                 throw new LoginRequiredException("Login required to access own profile.");
-            return new Profile(context, (JObject)context.GraphqlQuery("d6f4427fbe92d846298cf93df0b937d3", new JObject())["data"]["user"]);
+            // By the session's user ID, as in Instaloader 4.16.1. Instagram redirects the query used before
+            // (query_hash d6f4427fbe92d846298cf93df0b937d3) to its home page for some accounts.
+            return FromId(context, long.Parse((string)context.UserId, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         public string NodeType { get { return "Profile"; } }
@@ -238,23 +268,13 @@ namespace InstaloaderSharp
                 {
                     if (!_context.IsLoggedIn)
                     {
-                        // Anonymous access: the web_profile_info endpoint returns the full
-                        // node in the legacy format and still works, unlike the GraphQL
-                        // profile query.
-                        JToken data;
-                        try
-                        {
-                            data = _context.GetJson("api/v1/users/web_profile_info/",
-                                                    new JObject { { "username", Username } }).Get("data");
-                        }
-                        catch (QueryReturnedNotFoundException err)
-                        {
-                            throw new ProfileNotExistsException(string.Format("Profile {0} does not exist.", Username), err);
-                        }
-                        JToken userData = data != null && data.Truthy ? data.Get("user") : null;
-                        if (userData.IsNone())
+                        // Instagram refuses the GraphQL profile query and web_profile_info when not logged in, so
+                        // take the profile from its page (as Instaloader 4.16.1 does).
+                        JObject pageUser = LoadPageUser(_context, string.Format("{0}/", Username));
+                        if (pageUser == null)
                             throw new ProfileNotExistsException(string.Format("Profile {0} does not exist.", Username));
-                        _node = userData.AsObject();
+                        _node = NormalizeProfileData(NodeFromPageUser(pageUser));
+                        _pageUser = pageUser;
                         _hasFullMetadata = true;
                         return;
                     }
@@ -393,11 +413,34 @@ namespace InstaloaderSharp
 
         public long? Followees { get { return (long?)Metadata("edge_follow", "count"); } }
 
-        public string ExternalUrl { get { return (string)Metadata("external_url"); } }
+        /// <exception cref="LoginRequiredException">When not logged in and the profile does not contain it.</exception>
+        public string ExternalUrl
+        {
+            get { return (string)LoginMetadata("external_url", "the external URL of a profile"); }
+        }
 
-        public bool IsBusinessAccount { get { return (bool)Metadata("is_business_account"); } }
+        /// <exception cref="LoginRequiredException">When not logged in and the profile does not contain it.</exception>
+        public bool IsBusinessAccount
+        {
+            get { return (bool)LoginMetadata("is_business_account", "whether a profile is a business account"); }
+        }
 
-        public string BusinessCategoryName { get { return (string)Metadata("business_category_name"); } }
+        /// <exception cref="LoginRequiredException">When not logged in and the profile does not contain it.</exception>
+        public string BusinessCategoryName
+        {
+            get { return (string)LoginMetadata("business_category_name", "the business category of a profile"); }
+        }
+
+        /// <summary>
+        /// A field that Instagram only gives to logged-in sessions. Instaloader 4.16.1 refuses it when not logged in;
+        /// here it is returned if the profile contains it, as one loaded from a file that was saved when logged in.
+        /// </summary>
+        private JToken LoginMetadata(string key, string description)
+        {
+            if (!_context.IsLoggedIn && !_node.ContainsKey(key))
+                throw new LoginRequiredException(string.Format("Login required to access {0}.", description));
+            return Metadata(key);
+        }
 
         public string Biography
         {
@@ -615,19 +658,14 @@ namespace InstaloaderSharp
         /// </summary>
         private NodeIterator<Post> GetPostsLoggedOut()
         {
-            List<JObject> page = _context.GetPageData(string.Format("{0}/", Username));
-            JObject user = null;
-            foreach (JObject data in page)
-            {
-                JToken part = data.Get("xig_user_by_username");
-                // The page shows no posts of a private profile, rather than an error.
-                if (part is JObject && part.Get("is_private").Or(false).Truthy)
-                    throw new LoginRequiredException(
-                        string.Format("Login required to access the posts of private profile {0}.", Username));
-                if (user == null && part is JObject && ((JObject)part).ContainsKey("polaris_ordered_timeline_connection"))
-                    user = (JObject)part;
-            }
-            if (user == null)
+            // The page is already loaded if the profile was looked up by its name (as in Instaloader 4.16.1).
+            ObtainMetadata();
+            JObject user = _pageUser;
+            // The page shows no posts of a private profile, rather than an error.
+            if (IsPrivate)
+                throw new LoginRequiredException(
+                    string.Format("Login required to access the posts of private profile {0}.", Username));
+            if (user == null || !(user.Get("polaris_ordered_timeline_connection") is JObject))
                 throw new BadResponseException(string.Format("The page of profile {0} did not contain its posts.", Username));
             return new NodeIterator<Post>(
                 context: _context,
