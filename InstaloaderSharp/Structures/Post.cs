@@ -332,34 +332,70 @@ namespace InstaloaderSharp
         {
             if (_fullMetadataDict == null || !_fullMetadataDict.Truthy)
             {
-                JObject resp = _context.DocIdGraphqlQuery(
-                    "27128499623469141",
-                    new JObject
-                    {
-                        { "shortcode", Shortcode },
-                        { "__relay_internal__pv__PolarisAIGMMediaWebLabelEnabledrelayprovider", false }
-                    },
-                    // As the logged-out web app does (Instaloader 4.16).
-                    webApi: !_context.IsLoggedIn);
-                JToken webInfo = resp.Get("data").Or(new JObject()).Get("xdt_api__v1__media__shortcode__web_info").Or(new JObject());
-                JToken items = webInfo.Get("items");
-                if (items == null || !items.Truthy)
-                {
-                    // Instaloader only reports "Fetching Post metadata failed.". Name the post and show the start of
-                    // the answer: Instagram has answered without a post that it answered normally later.
-                    string answer = PyJson.Dumps(resp);
-                    if (answer.Length > 300)
-                        answer = answer.Substring(0, 300) + "...";
-                    throw new BadResponseException(string.Format(
-                        "Fetching Post metadata of {0} failed: Instagram answered without the post: {1}", Shortcode, answer));
-                }
-                _fullMetadataDict = NormalizePostData((JObject)items[0], _context);
+                _fullMetadataDict = NormalizePostData(_context.IsLoggedIn ? QueryPostDetails() : LoadPostDetailsFromPage(), _context);
                 if (Shortcode != (string)_fullMetadataDict["shortcode"])
                 {
                     _node.Update(_fullMetadataDict);
                     throw new PostChangedException();
                 }
             }
+        }
+
+        /// <summary>The details of the post from the query of the web app's post page, for logged-in sessions.</summary>
+        private JObject QueryPostDetails()
+        {
+            JObject resp = _context.DocIdGraphqlQuery(
+                "27128499623469141",
+                new JObject
+                {
+                    { "shortcode", Shortcode },
+                    { "__relay_internal__pv__PolarisAIGMMediaWebLabelEnabledrelayprovider", false }
+                });
+            JToken webInfo = resp.Get("data").Or(new JObject()).Get("xdt_api__v1__media__shortcode__web_info").Or(new JObject());
+            JToken items = webInfo.Get("items");
+            if (items == null || !items.Truthy)
+            {
+                // Instaloader only reports "Fetching Post metadata failed.". Name the post and show the start of
+                // the answer: Instagram has answered without a post that it answered normally later.
+                string answer = PyJson.Dumps(resp);
+                if (answer.Length > 300)
+                    answer = answer.Substring(0, 300) + "...";
+                throw new BadResponseException(string.Format(
+                    "Fetching Post metadata of {0} failed: Instagram answered without the post: {1}", Shortcode, answer));
+            }
+            return (JObject)items[0];
+        }
+
+        /// <summary>
+        /// The details of the post as its page embeds them for logged-out visitors (as Instaloader 4.16.1 loads them).
+        /// Instagram rejects the query of <see cref="QueryPostDetails"/> for logged-out visitors ("Rate limit
+        /// exceeded", error 1675004), also if it is the first query.
+        /// </summary>
+        private JObject LoadPostDetailsFromPage()
+        {
+            JToken polarisMedia = null;
+            foreach (JObject data in _context.GetPageData(string.Format("p/{0}/", Shortcode)))
+            {
+                polarisMedia = data.Get("xig_polaris_media").Or(null);
+                if (polarisMedia != null)
+                    break;
+            }
+            if (polarisMedia == null)
+                throw new BadResponseException(string.Format(
+                    "Fetching Post metadata of {0} failed: its page did not contain the post.", Shortcode));
+            var media = polarisMedia.Get("if_not_gated_logged_out").Or(null) as JObject;
+            if (media == null)
+                throw new LoginRequiredException(string.Format("Login required to access post {0}.", Shortcode));
+            var user = media.Get("user") as JObject;
+            if (user != null)
+            {
+                // The page embeds further posts of the profile there, which are not part of the post's metadata.
+                user = user.Copy();
+                user.Pop("polaris_ordered_timeline_connection");
+                media = media.Copy();
+                media["user"] = user;
+            }
+            return media;
         }
 
         private JObject FullMetadata

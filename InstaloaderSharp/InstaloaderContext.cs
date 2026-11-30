@@ -395,10 +395,12 @@ namespace InstaloaderSharp
         /// <summary>Not meant to be used directly, use <see cref="Instaloader.TestLogin"/>.</summary>
         public string TestLogin()
         {
-            // Instaloader's check below is a GraphQL query without the web app's request fields, which Instagram
-            // redirects to its home page for some accounts, so that a valid session counts as not logged in. The
-            // app's current_user endpoint names the logged-in user, with the token derived from the session cookies.
-            if (IphoneSupport && !UserId.IsNone() && !string.IsNullOrEmpty(_session.Cookies.Get("sessionid")))
+            if (UserId.IsNone())
+                return null;
+            // The app's current_user endpoint names the logged-in user, with the token derived from the session
+            // cookies, in one request. Instaloader 4.16.1's check below takes two; it is used if the app does not answer.
+            string abortMessage = null;
+            if (IphoneSupport && !string.IsNullOrEmpty(_session.Cookies.Get("sessionid")))
             {
                 try
                 {
@@ -414,21 +416,42 @@ namespace InstaloaderSharp
                     // The session is valid, but cannot be used until the account is verified in a web browser.
                     throw new LoginException(err.Message);
                 }
-                catch (Exception err) when (err is AbortDownloadException || err is ConnectionException)
+                catch (AbortDownloadException err)
+                {
+                    abortMessage = err.Message;
+                }
+                catch (Exception err) when (err is ConnectionException || err is QueryReturnedBadRequestException ||
+                                            err is LoginRequiredException)
                 {
                 }
             }
             try
             {
-                JObject data = GraphqlQuery("d6f4427fbe92d846298cf93df0b937d3", new JObject());
-                JToken user = data["data"]["user"];
-                return !user.IsNull ? (string)user["username"] : null;
+                // The start page has no fb_dtsg if the session is not logged in.
+                if (!GetWebAppTokens(raiseErrors: true).ContainsKey("fb_dtsg"))
+                {
+                    // For example, that the account may be suspended.
+                    if (abortMessage != null)
+                        Error(string.Format("Error when checking if logged in: {0}", abortMessage));
+                    return null;
+                }
+                // The name of the session's user ID, with the profile query (as in Instaloader 4.16.1).
+                JToken user = DocIdGraphqlQuery("27937681195819736", Profile.ProfileQueryVariables(UserId), webApi: true)
+                              .Get("data").Or(new JObject()).Get("user").Or(null);
+                JToken name = user == null ? null : user.Get("username");
+                return name.IsNone() ? null : (string)name;
+            }
+            catch (LoginRequiredException)
+            {
+                // Redirected to the login page.
+                return null;
             }
             catch (VerificationRequiredException err)
             {
                 throw new LoginException(err.Message);
             }
-            catch (Exception err) when (err is AbortDownloadException || err is ConnectionException)
+            catch (Exception err) when (err is AbortDownloadException || err is ConnectionException ||
+                                        err is BadResponseException || err is QueryReturnedBadRequestException)
             {
                 Error(string.Format("Error when checking if logged in: {0}", err.Message));
                 return null;
@@ -964,7 +987,8 @@ namespace InstaloaderSharp
         /// The tokens of the web app's queries (fb_dtsg, lsd, av) for the session, from Instagram's home page, loaded
         /// once per session. Tokens that the page does not contain are missing.
         /// </summary>
-        private Dictionary<string, string> GetWebAppTokens()
+        /// <param name="raiseErrors">Raise a failure to load the page, instead of reporting it and going on without tokens.</param>
+        private Dictionary<string, string> GetWebAppTokens(bool raiseErrors = false)
         {
             if (_webAppTokens != null && ReferenceEquals(_webAppTokensSession, _session))
                 return _webAppTokens;
@@ -973,7 +997,7 @@ namespace InstaloaderSharp
             {
                 html = GetPageText("", true);
             }
-            catch (ConnectionException err)
+            catch (ConnectionException err) when (!raiseErrors)
             {
                 Error(string.Format("Unable to get the request tokens from Instagram's home page: {0}", err.Message),
                       repeatAtEnd: false);
@@ -1241,6 +1265,17 @@ namespace InstaloaderSharp
                 throw new AbortDownloadException("Redirected to login page. You've been logged out, please wait " +
                                                  "some time, recreate the session and try again");
             }
+            // As in GetJson(). While the login is checked, the session cookies are set but no username yet.
+            if (loggedIn && location.Contains("/challenge") &&
+                (IsLoggedIn || !string.IsNullOrEmpty(_session.Cookies.Get("sessionid"))))
+                throw new VerificationRequiredException(string.Format(
+                    "Instagram asks to verify the account: it redirected {0} to its verification page ({1}). {2}",
+                    url, location, VerificationAdvice));
+            // Instagram redirects the home page to itself for a suspended or restricted account.
+            if (loggedIn && location.Length > 0 && (location == url || location.Contains("/accounts/suspended")))
+                throw new ConnectionException(string.Format(
+                    "Instagram keeps redirecting {0} (to {1}). The account may be suspended, restricted or logged out; " +
+                    "check it in a web browser.", url, location));
             if (resp.StatusCode == 404)
                 throw new QueryReturnedNotFoundException(ResponseError(resp));
             if (resp.StatusCode != 200)

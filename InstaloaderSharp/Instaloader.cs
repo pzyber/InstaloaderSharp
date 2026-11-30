@@ -162,13 +162,13 @@ namespace InstaloaderSharp
     public class Instaloader : IDisposable
     {
         /// <summary>Version of InstaloaderSharp.</summary>
-        public const string Version = "1.1.7";
+        public const string Version = "1.1.8";
 
         /// <summary>
         /// Version of Python Instaloader that this is a port of. It is written into the "instaloader" section of
         /// JSON metadata and resume files, so that they are identical to the ones written by Python Instaloader.
         /// </summary>
-        public const string InstaloaderVersion = "4.16";
+        public const string InstaloaderVersion = "4.16.1";
 
         #region module-level functions
 
@@ -1784,7 +1784,11 @@ namespace InstaloaderSharp
         {
             RequiresLogin();
             Context.Log("Retrieving saved posts...");
-            NodeIterator<Post> nodeIterator = Profile.OwnProfile(Context).GetSavedPosts();
+            // The list needs the own ID and username only, which are known. Instaloader loads the own profile.
+            Profile ownProfile = Context.UserId.IsNone()
+                ? Profile.OwnProfile(Context)
+                : new Profile(Context, new JObject { { "id", Context.UserId }, { "username", Context.Username } });
+            NodeIterator<Post> nodeIterator = ownProfile.GetSavedPosts();
             PostsDownloadLoop(nodeIterator, ":saved", fastUpdate, postFilter, maxCount: maxCount, totalCount: nodeIterator.Count);
         }
 

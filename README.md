@@ -4,7 +4,7 @@ A C# / .NET Framework version of [Instaloader](https://instaloader.github.io/).
 It downloads pictures and videos along with their captions and other metadata from Instagram: whole
 profiles, single posts, hashtags, locations, your feed, your saved posts, stories and highlights.
 
-This version of InstaloaderSharp, targets compatibility with Instaloader 4.16 but might be compatible with later versions.
+This version of InstaloaderSharp, targets compatibility with Instaloader 4.16.1 but might be compatible with later versions.
 
 No previous knowledge of Instaloader is needed to use it; this document covers everything from a first
 download to the advanced options.
@@ -413,7 +413,7 @@ InstaloaderSharp and Instaloader can be used on the same download folders, in ei
 The command line should behave the same too (options, abbreviations, help output, error messages and exit codes).
 
 JSON metadata and resume files record the Instaloader version they were written with. InstaloaderSharp
- writes `"version": "4.16"` there (the Instaloader version it targets), not its own
+ writes `"version": "4.16.1"` there (the Instaloader version it targets), not its own
 version number, so its files should be identical to those of Instaloader.
 
 ## Library use
@@ -482,13 +482,16 @@ so resume files get saved), and the `with` context managers are methods taking a
   sent the way Instagram's website sends them: with the session's request token (`fb_dtsg`), the query's name
   and the browser's `Sec-Fetch-*` headers. Since October 2026, Instagram redirects queries without them to its
   home page for some accounts (*"HTTP redirect from https://www.instagram.com/graphql/query to
-  https://www.instagram.com/"*). Instaloader sends profile posts the website's way too (through `api/graphql`),
-  but its other logged-in queries without these fields, so that it cannot load single posts, reels or profile
-  details for such accounts.
+  https://www.instagram.com/"*). Instaloader sends profile posts, and since 4.16.1 post and profile details, the
+  website's way too (through `api/graphql`), but its other logged-in queries (such as reels) without these fields.
 * The login is checked by asking Instagram's app interface which user the session belongs to
-  (`api/v1/accounts/current_user/`). Instaloader checks it with a GraphQL query that Instagram redirects to its
-  home page for some accounts, so that a valid session is reported as *"Not logged in. Are you logged in
-  successfully in firefox?"*. That query is still used as a fallback, and with `--no-iphone`.
+  (`api/v1/accounts/current_user/`), with one request. Instaloader 4.16.1 checks it with two, Instagram's home page
+  and the profile query. Those are used as a fallback, and with `--no-iphone`.
+* The external URL and the business fields of a profile, which Instagram only gives to logged-in sessions, raise
+  `LoginRequiredException` when not logged in, as in Instaloader 4.16.1 (in library use). Unlike there, they are
+  returned if the profile already contains them, such as one loaded from a file that was saved when logged in.
+* Without login, the error names the post when its page does not contain it (*"Fetching Post metadata of ... failed:
+  its page did not contain the post."*), instead of Instaloader's *"Fetching Post metadata failed."*.
 * Reels (`--reels`) are loaded with the query of the website's reels tab, since Instagram answers Instaloader's
   older reels query without reels when it is sent the website's way.
 * Logged in, a video whose details already contain its video versions (as those of reels, tagged posts and single
@@ -526,6 +529,10 @@ so resume files get saved), and the `with` context managers are methods taking a
   https://www.instagram.com/"*), so that it downloads no stories or highlights for them. Instaloader's queries are
   still used when the app does not answer, and with `--no-iphone`. Since the items come from the app, their saved
   metadata has fewer GraphQL fields; the app's complete item is in `iphone_struct`, as before.
+* Saved posts (`:saved`) are loaded from the app's list (`api/v1/feed/saved/posts/`), without loading the own
+  profile first. Instaloader uses a GraphQL query that Instagram redirects to its home page for some accounts (also
+  in 4.16.1); it is still used when the app does not answer, and with `--no-iphone`. An interrupted `:saved`
+  download cannot be resumed with Instaloader, or the other way round.
 * Highlights whose items Instagram refuses to list with Instaloader's query (400 "invalid request") are
   downloaded too. If retrieving one highlight fails, the other highlights are downloaded; Instaloader stops
   downloading the profile's highlights then.

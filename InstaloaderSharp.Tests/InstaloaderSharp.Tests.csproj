@@ -70,6 +70,7 @@
     <Compile Include="JsonTests.cs" />
     <Compile Include="LatestStampsTests.cs" />
     <Compile Include="NodeIteratorTests.cs" />
+    <Compile Include="PageDataTests.cs" />
     <Compile Include="PickleTests.cs" />
     <Compile Include="PostDetailsFallbackTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

@@ -145,6 +145,7 @@ namespace InstaloaderSharp
         private T _firstItem;
         private readonly Func<T, T, bool> _isFirst;
         private readonly bool _webApi;
+        private readonly Func<string, JObject> _pageQuery;
         private T _current;
 
         public NodeIterator(InstaloaderContext context,
@@ -157,8 +158,39 @@ namespace InstaloaderSharp
                             Func<T, T, bool> isFirst = null,
                             string docId = null,
                             bool webApi = false)
+            : this(context, queryHash, edgeExtractor, nodeWrapper, queryVariables, queryReferer, firstData, isFirst, docId,
+                   webApi, null)
+        {
+        }
+
+        /// <summary>
+        /// A resumable iteration of a list that is not loaded with a GraphQL query.
+        /// </summary>
+        /// <param name="context">The InstaloaderContext.</param>
+        /// <param name="name">Identifies the list, in place of a query_hash, so that its resume information does not
+        /// match that of a query, whose nodes and cursors have another form.</param>
+        /// <param name="pageQuery">Returns the page after the given cursor (null for the first page), in the form of a
+        /// GraphQL connection: edges and page_info.</param>
+        /// <param name="nodeWrapper">Creates the item of a node.</param>
+        internal NodeIterator(InstaloaderContext context, string name, Func<string, JObject> pageQuery, Func<JObject, T> nodeWrapper)
+            : this(context, name, null, nodeWrapper, null, null, null, null, null, false, pageQuery)
+        {
+        }
+
+        private NodeIterator(InstaloaderContext context,
+                             string queryHash,
+                             Func<JObject, JObject> edgeExtractor,
+                             Func<JObject, T> nodeWrapper,
+                             JObject queryVariables,
+                             string queryReferer,
+                             JObject firstData,
+                             Func<T, T, bool> isFirst,
+                             string docId,
+                             bool webApi,
+                             Func<string, JObject> pageQuery)
         {
             _context = context;
+            _pageQuery = pageQuery;
             _queryHash = queryHash;
             _docId = docId;
             _webApi = webApi;
@@ -183,6 +215,12 @@ namespace InstaloaderSharp
 
         private JObject Query(string after = null)
         {
+            if (_pageQuery != null)
+            {
+                JObject page = _pageQuery(after);
+                _bestBefore = DateTime.UtcNow + ShelfLife;
+                return page;
+            }
             if (_docId != null)
                 return QueryDocId(_docId, after);
             return QueryQueryHash(_queryHash, after);
