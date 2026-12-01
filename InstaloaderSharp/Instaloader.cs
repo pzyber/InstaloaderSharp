@@ -162,7 +162,7 @@ namespace InstaloaderSharp
     public class Instaloader : IDisposable
     {
         /// <summary>Version of InstaloaderSharp.</summary>
-        public const string Version = "1.1.8";
+        public const string Version = "1.1.9";
 
         /// <summary>
         /// Version of Python Instaloader that this is a port of. It is written into the "instaloader" section of
@@ -502,6 +502,8 @@ namespace InstaloaderSharp
 
         private bool DownloadPicImpl(string filename, string url, DateTimeOffset mtime, string filenameSuffix)
         {
+            if (!StructureHelpers.IsMediaUrl(url))
+                throw new BadResponseException(string.Format("Instagram returned no file for {0}.", filename));
             if (filenameSuffix != null)
                 filename += "_" + filenameSuffix;
             Match urlmatch = UrlExtensionRegex.Match(url);
@@ -807,6 +809,8 @@ namespace InstaloaderSharp
 
         private void DownloadTitlePicImpl(string url, object target, string nameSuffix, Profile ownerProfile)
         {
+            if (!StructureHelpers.IsMediaUrl(url))
+                throw new BadResponseException(string.Format("Instagram returned no {0} for {1}.", nameSuffix, target));
             Response httpResponse = Context.GetRaw(url);
             try
             {
@@ -1032,6 +1036,42 @@ namespace InstaloaderSharp
         }
 
         /// <summary>
+        /// The URL of a picture or video that {filename} is taken from: the picture, or, if Instagram has no picture, the
+        /// video or the first item of the carousel that it has a file of.
+        /// </summary>
+        private static string FilenameUrl(Post post)
+        {
+            try
+            {
+                return post.Url;
+            }
+            catch (BadResponseException)
+            {
+                string url = post.Typename == "GraphSidecar"
+                    ? post.GetSidecarNodes().Select(node => node.DisplayUrl ?? node.VideoUrl).FirstOrDefault(u => u != null)
+                    : post.VideoUrl;
+                if (string.IsNullOrEmpty(url))
+                    throw;
+                return url;
+            }
+        }
+
+        private static string FilenameUrl(StoryItem item)
+        {
+            try
+            {
+                return item.Url;
+            }
+            catch (BadResponseException)
+            {
+                string url = item.VideoUrl;
+                if (string.IsNullOrEmpty(url))
+                    throw;
+                return url;
+            }
+        }
+
+        /// <summary>
         /// Download everything associated with one instagram post node, i.e. picture, caption and video.
         /// </summary>
         /// <param name="post">Post to download.</param>
@@ -1041,7 +1081,7 @@ namespace InstaloaderSharp
         {
             string dirname = new PostPathFormatter(post, SanitizePaths).Format(DirnamePattern, target, true);
             string filenameTemplate = PyOs.Join(dirname, FormatFilename(post, target));
-            string filename = PrepareFilename(filenameTemplate, () => post.Url);
+            string filename = PrepareFilename(filenameTemplate, () => FilenameUrl(post));
 
             // Download the image(s) / video thumbnail and videos within sidecars if desired
             bool downloaded = true;
@@ -1056,13 +1096,22 @@ namespace InstaloaderSharp
                     if (!AllAlreadyDownloaded(filenameTemplate, post, first, last))
                     {
                         int edgeNumber = first + 1;
+                        bool anyFile = false;
                         foreach (PostSidecarNode sidecarNode in post.GetSidecarNodes(SlideStart, SlideEnd))
                         {
+                            // Report files that Instagram does not have, and download the others.
+                            string missing = sidecarNode.IsVideo
+                                ? (sidecarNode.VideoUrl == null && DownloadVideos ? "video" :
+                                   sidecarNode.DisplayUrl == null && DownloadPictures && DownloadVideoThumbnails ? "video thumbnail" : null)
+                                : (sidecarNode.DisplayUrl == null && DownloadPictures ? "picture" : null);
+                            if (missing != null)
+                                Context.Error(string.Format("Instagram returned no {0} of item {1} of {2}.", missing, edgeNumber, post));
+                            anyFile |= sidecarNode.DisplayUrl != null || sidecarNode.VideoUrl != null;
                             string suffix = edgeNumber.ToString(CultureInfo.InvariantCulture);
                             if (FilenamePattern.Contains("{filename}"))
                                 suffix = null;
                             string videoUrl = sidecarNode.VideoUrl;
-                            if (DownloadPictures && (videoUrl == null || DownloadVideoThumbnails))
+                            if (DownloadPictures && (videoUrl == null || DownloadVideoThumbnails) && sidecarNode.DisplayUrl != null)
                             {
                                 PostSidecarNode node = sidecarNode;
                                 string sidecarFilename = PrepareFilename(filenameTemplate, () => node.DisplayUrl);
@@ -1077,6 +1126,8 @@ namespace InstaloaderSharp
                             }
                             edgeNumber++;
                         }
+                        if (!anyFile)
+                            throw new BadResponseException(string.Format("Instagram returned no pictures or videos of {0}.", post));
                     }
                     else
                     {
@@ -1354,7 +1405,7 @@ namespace InstaloaderSharp
             DateTimeOffset dateLocal = item.DateLocal;
             string dirname = new PostPathFormatter(item, SanitizePaths).Format(DirnamePattern, target, true);
             string filenameTemplate = PyOs.Join(dirname, FormatFilename(item, target));
-            string filename = PrepareFilename(filenameTemplate, () => item.Url);
+            string filename = PrepareFilename(filenameTemplate, () => FilenameUrl(item));
             bool downloaded = false;
             bool videoUrlFetchFailed = false;
             if (item.IsVideo && DownloadVideos)
@@ -1370,8 +1421,18 @@ namespace InstaloaderSharp
                     videoUrlFetchFailed = true;
                 }
             }
-            if (videoUrlFetchFailed || !item.IsVideo || DownloadVideoThumbnails)
+            if (videoUrlFetchFailed || !item.IsVideo)
+            {
                 downloaded = !AlreadyDownloaded(filename + ".jpg") && DownloadPic(filename, item.Url, dateLocal);
+            }
+            else if (DownloadVideoThumbnails)
+            {
+                // As for posts: a missing thumbnail does not keep the rest of the video from being saved.
+                Context.ErrorCatcher(string.Format("Video thumbnail of {0}", item), () =>
+                {
+                    downloaded = !AlreadyDownloaded(filename + ".jpg") && DownloadPic(filename, item.Url, dateLocal);
+                });
+            }
             // Save caption if desired
             string metadataString = PyStr.Strip(new ArbitraryItemFormatter(item).Format(StoryitemMetadataTxtPattern));
             if (metadataString.Length > 0)

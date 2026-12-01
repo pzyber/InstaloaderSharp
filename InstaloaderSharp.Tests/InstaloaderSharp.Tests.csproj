@@ -69,6 +69,7 @@
     <Compile Include="HttpTests.cs" />
     <Compile Include="JsonTests.cs" />
     <Compile Include="LatestStampsTests.cs" />
+    <Compile Include="MissingMediaTests.cs" />
     <Compile Include="NodeIteratorTests.cs" />
     <Compile Include="PageDataTests.cs" />
     <Compile Include="PickleTests.cs" />

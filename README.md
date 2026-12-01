@@ -452,6 +452,9 @@ so resume files get saved), and the `with` context managers are methods taking a
   download with `IndexError: list index out of range`; InstaloaderSharp loads the pictures from the post's details,
   with one more request for that post only. If the details contain no pictures either, the error *"Instagram returned
   no picture of ..."* names the post.
+* Instagram no longer has some old files, such as the covers of videos in highlights, and lists them without address
+  or with a placeholder. InstaloaderSharp reports each missing file as an error (*"Instagram returned no ..."*) and
+  saves the rest: the video without its cover, or the other items of a carousel.
 * The highlights of a profile are listed from the app, which also lists the highlights that are only for the
   profile's subscribers to accounts that are not subscribed, without a cover or items. They are skipped with
   *"Highlights ... are only for its subscribers, skipped"*, and the other highlights are downloaded. A highlight
