@@ -133,21 +133,13 @@ namespace InstaloaderSharp.Tests
         }
 
         [TestMethod]
-        public void CarouselWithoutPicturesInItsDetailsFailsWithItsName()
+        public void CarouselWithoutPicturesInItsDetailsHasNoUrls()
         {
             _answer = path => path == "/www.instagram.com/"
                 ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}]</script></html>"
                 : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Carousel(false) + "]}},\"status\":\"ok\"}";
             Post post = Post.FromIphoneStruct(LoggedInContext(), PyJson.Loads(Carousel(false)).AsObject());
-            try
-            {
-                post.GetSidecarNodes().ToList();
-                Assert.Fail("BadResponseException expected");
-            }
-            catch (BadResponseException err)
-            {
-                Assert.AreEqual("Instagram returned no picture of item 1 of <Post BlWFBJxhBtI>.", err.Message);
-            }
+            Assert.AreEqual(2, post.GetSidecarNodes().Count(n => n.DisplayUrl == null && n.VideoUrl == null));
         }
 
         [TestMethod]

@@ -22,7 +22,7 @@ namespace InstaloaderSharp
         /// <summary>Whether this node is a video.</summary>
         public bool IsVideo { get; private set; }
 
-        /// <summary>URL of image or video thumbnail.</summary>
+        /// <summary>URL of image or video thumbnail, or null if Instagram has none.</summary>
         public string DisplayUrl { get; private set; }
 
         /// <summary>URL of video or null.</summary>
@@ -265,6 +265,30 @@ namespace InstaloaderSharp
             return SeParamRegex.Replace(url, "$1").TrimEnd('&');
         }
 
+        /// <summary>
+        /// Whether a URL is that of a file. For media whose file no longer exists, Instagram has answered with a
+        /// placeholder, https://static.cdninstagram.com/rsrc.php/null.jpg?random=..., which cannot be downloaded (400).
+        /// </summary>
+        internal static bool IsMediaUrl(string url)
+        {
+            return !string.IsNullOrEmpty(url) && !url.Contains("/rsrc.php/null.");
+        }
+
+        /// <summary>The first URL of a file in a list of versions ("url" or "src"), or null if there is none.</summary>
+        internal static string FirstMediaUrl(JToken versions, string key = "url", bool last = false)
+        {
+            var list = versions as JArray;
+            if (list == null)
+                return null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                JToken url = list[last ? list.Count - 1 - i : i].Get(key);
+                if (url != null && url.Type == JTokenType.String && IsMediaUrl((string)url))
+                    return (string)url;
+            }
+            return null;
+        }
+
         /// <summary>The "printable caption": single line, '/' replaced, elliptified after 30 characters.</summary>
         internal static string Elliptify(string caption)
         {
@@ -313,6 +337,7 @@ namespace InstaloaderSharp
         internal static string BestVideoUrl(InstaloaderContext context, List<string> versionUrls, object owner)
         {
             versionUrls = Dedupe(versionUrls);
+            versionUrls.RemoveAll(string.IsNullOrEmpty);
             if (versionUrls.Count == 0)
                 return null;
             if (versionUrls.Count == 1)

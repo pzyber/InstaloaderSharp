@@ -81,15 +81,11 @@ namespace InstaloaderSharp
                 { "comments", media.Get("comment_count") ?? JValue.Null },
                 { "iphone_struct", media }
             };
-            try
-            {
-                fakeNode["display_url"] = media["image_versions2"]["candidates"][0]["url"];
-            }
             // Instagram has listed posts without image versions (an empty list of candidates), on which Instaloader
             // fails with IndexError. The missing fields are then looked up in the post details.
-            catch (Exception ex) when (ex is PyKeyError || ex is PyIndexError)
-            {
-            }
+            string displayUrl = FirstCandidateUrl(media);
+            if (displayUrl != null)
+                fakeNode["display_url"] = displayUrl;
             try
             {
                 fakeNode["video_url"] = media["video_versions"][-1]["url"];
@@ -173,7 +169,7 @@ namespace InstaloaderSharp
                 { "full_name", user.Get("full_name", "") }
             };
             JToken candidates = media.Get("image_versions2").Or(new JObject()).Get("candidates").Or(new JArray());
-            picJson["display_url"] = candidates.Truthy ? candidates[0]["url"] : JValue.Null;
+            picJson["display_url"] = (JToken)StructureHelpers.FirstMediaUrl(candidates) ?? JValue.Null;
             JToken videoVersions = media.Get("video_versions").Or(new JArray());
             picJson["video_url"] = videoVersions.Truthy ? videoVersions[0]["url"] : JValue.Null;
             picJson["video_duration"] = media.Get("video_duration") ?? JValue.Null;
@@ -206,7 +202,7 @@ namespace InstaloaderSharp
                         { "is_video", itemType.Type == JTokenType.Integer && itemType.ToBigInteger() == 2 }
                     };
                     JToken itemCandidates = item.Get("image_versions2").Or(new JObject()).Get("candidates").Or(new JArray());
-                    node["display_url"] = itemCandidates.Truthy ? itemCandidates[0]["url"] : "";
+                    node["display_url"] = StructureHelpers.FirstMediaUrl(itemCandidates) ?? "";
                     JToken itemVideos = item.Get("video_versions").Or(new JArray());
                     node["video_url"] = itemVideos.Truthy ? itemVideos[0]["url"] : JValue.Null;
                     if (!item.Get("accessibility_caption").IsNone())
@@ -428,7 +424,7 @@ namespace InstaloaderSharp
         private static string FirstCandidateUrl(JToken media)
         {
             JToken candidates = media.Get("image_versions2").Or(new JObject()).Get("candidates").Or(new JArray());
-            return candidates is JArray && candidates.Truthy ? (string)candidates[0]["url"] : null;
+            return StructureHelpers.FirstMediaUrl(candidates);
         }
 
         /// <summary>
@@ -549,7 +545,7 @@ namespace InstaloaderSharp
                         if (origUrl != null)
                             return StructureHelpers.StripSeParam(origUrl);
                     }
-                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                     {
                         _context.Error(string.Format("Unable to fetch high quality image version of {0}: {1}", this, err.Message));
                     }
@@ -559,7 +555,7 @@ namespace InstaloaderSharp
                 string url = (string)(_node.ContainsKey("display_url") ? _node["display_url"]
                                       : _node.ContainsKey("display_src") ? _node["display_src"]
                                       : Field("display_url"));
-                if (string.IsNullOrEmpty(url))
+                if (!StructureHelpers.IsMediaUrl(url))
                     throw new BadResponseException(string.Format("Instagram returned no picture of {0}.", this));
                 return url;
             }
@@ -632,15 +628,15 @@ namespace InstaloaderSharp
                                 if (origUrl != null)
                                     displayUrl = StructureHelpers.StripSeParam(origUrl);
                             }
-                            catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                            catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                             {
                                 _context.Error(string.Format("Unable to fetch high quality image version of {0}: {1}", this, err.Message));
                             }
                         }
-                        if (!isVideo && string.IsNullOrEmpty(displayUrl))
-                            throw new BadResponseException(
-                                string.Format("Instagram returned no picture of item {0} of {1}.", idx + 1, this));
-                        yield return new PostSidecarNode(isVideo, displayUrl, isVideo ? (string)node["video_url"] : null);
+                        // Null for files that Instagram does not have anymore, so that the other items can be downloaded.
+                        string videoUrl = isVideo ? (string)node["video_url"] : null;
+                        yield return new PostSidecarNode(isVideo, StructureHelpers.IsMediaUrl(displayUrl) ? displayUrl : null,
+                                                         StructureHelpers.IsMediaUrl(videoUrl) ? videoUrl : null);
                     }
                 }
             }
@@ -763,7 +759,7 @@ namespace InstaloaderSharp
                             urls.Add((string)version["url"]);
                         versionUrls.AddRange(urls);
                     }
-                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                     {
                         _context.Error(string.Format("Unable to fetch high-quality video version of {0}: {1}", this, err.Message));
                     }

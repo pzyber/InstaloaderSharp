@@ -178,15 +178,22 @@ namespace InstaloaderSharp
                 {
                     try
                     {
-                        string origUrl = (string)IphoneStruct["image_versions2"]["candidates"][0]["url"];
-                        return StructureHelpers.StripSeParam(origUrl);
+                        string origUrl = StructureHelpers.FirstMediaUrl(
+                            IphoneStruct.Get("image_versions2").Or(new JObject()).Get("candidates"));
+                        if (origUrl != null)
+                            return StructureHelpers.StripSeParam(origUrl);
                     }
-                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                     {
                         _context.Error(string.Format("Unable to fetch high quality image version of {0}: {1}", this, err.Message));
                     }
                 }
-                return (string)_node["display_resources"][-1]["src"];
+                // Instagram has listed videos of highlights without their cover, which no longer exists: an empty list of
+                // image versions, and a placeholder in the media info.
+                string url = StructureHelpers.FirstMediaUrl(_node.Get("display_resources"), "src", last: true);
+                if (url == null)
+                    throw new BadResponseException(string.Format("Instagram returned no picture of {0}.", this));
+                return url;
             }
         }
 
@@ -255,7 +262,7 @@ namespace InstaloaderSharp
                 {
                     versionUrls.Add((string)_node["video_resources"][-1]["src"]);
                 }
-                catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                 {
                     _context.Error(string.Format("Warning: Unable to fetch video from graphql of {0}: {1}", this, err.Message));
                 }
@@ -268,7 +275,7 @@ namespace InstaloaderSharp
                             urls.Add((string)version["url"]);
                         versionUrls.AddRange(urls);
                     }
-                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError)
+                    catch (Exception err) when (err is InstaloaderException || err is PyKeyError || err is PyIndexError || err is PyTypeError)
                     {
                         _context.Error(string.Format("Unable to fetch high-quality video version of {0}: {1}", this, err.Message));
                     }
