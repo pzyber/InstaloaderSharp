@@ -2144,6 +2144,9 @@ namespace InstaloaderSharp
             else
                 errorHandler = Context.ErrorCatcher;
 
+            // Each profile is downloaded in the order profile picture, metadata, highlights, posts, reels, IGTV and tagged
+            // posts, and then the stories of all profiles, which are loaded with one request for up to 50 profiles.
+            // (Instaloader downloads the tagged posts, reels, IGTV, highlights and posts of each profile.)
             int i = 0;
             foreach (Profile profile in profiles)
             {
@@ -2179,12 +2182,34 @@ namespace InstaloaderSharp
                             throw new PrivateProfileNotFollowedException("Private but not followed.");
                     }
 
-                    // Download tagged, if requested
-                    if (tagged)
+                    // Download highlights, if requested
+                    if (highlights)
                     {
-                        Context.ErrorCatcher(string.Format("Download tagged of {0}", profileName), () =>
+                        Context.ErrorCatcher(string.Format("Download highlights of {0}", profileName), () =>
                         {
-                            DownloadTagged(profile, fastUpdate: fastUpdate, postFilter: postFilter, latestStamps: latestStamps);
+                            DownloadHighlights(profile, fastUpdate: fastUpdate, storyitemFilter: storyitemFilter);
+                        });
+                    }
+
+                    // Iterate over pictures and download them. A failure ends the posts only, as the reels and tagged
+                    // posts follow (Instaloader downloads the posts last).
+                    if (posts)
+                    {
+                        errorHandler(string.Format("Download posts of {0}", profileName), () =>
+                        {
+                            Context.Log(string.Format("Retrieving posts from profile {0}.", profileName));
+                            Func<Post, bool> postsTakewhile = null;
+                            if (latestStamps != null)
+                            {
+                                DateTimeOffset lastScraped = latestStamps.GetLastPostTimestamp(profileName);
+                                postsTakewhile = p => p.DateLocal > lastScraped;
+                            }
+                            NodeIterator<Post> postsToDownload = profile.GetPosts();
+                            PostsDownloadLoop(postsToDownload, profileName, fastUpdate, postFilter,
+                                              totalCount: profile.Mediacount, ownerProfile: profile,
+                                              takewhile: postsTakewhile, possiblyPinned: 3, maxCount: maxCount);
+                            if (latestStamps != null && postsToDownload.FirstItem != null)
+                                latestStamps.SetLastPostTimestamp(profileName, postsToDownload.FirstItem.DateLocal);
                         });
                     }
 
@@ -2206,31 +2231,13 @@ namespace InstaloaderSharp
                         });
                     }
 
-                    // Download highlights, if requested
-                    if (highlights)
+                    // Download tagged, if requested
+                    if (tagged)
                     {
-                        Context.ErrorCatcher(string.Format("Download highlights of {0}", profileName), () =>
+                        Context.ErrorCatcher(string.Format("Download tagged of {0}", profileName), () =>
                         {
-                            DownloadHighlights(profile, fastUpdate: fastUpdate, storyitemFilter: storyitemFilter);
+                            DownloadTagged(profile, fastUpdate: fastUpdate, postFilter: postFilter, latestStamps: latestStamps);
                         });
-                    }
-
-                    // Iterate over pictures and download them
-                    if (posts)
-                    {
-                        Context.Log(string.Format("Retrieving posts from profile {0}.", profileName));
-                        Func<Post, bool> postsTakewhile = null;
-                        if (latestStamps != null)
-                        {
-                            DateTimeOffset lastScraped = latestStamps.GetLastPostTimestamp(profileName);
-                            postsTakewhile = p => p.DateLocal > lastScraped;
-                        }
-                        NodeIterator<Post> postsToDownload = profile.GetPosts();
-                        PostsDownloadLoop(postsToDownload, profileName, fastUpdate, postFilter,
-                                          totalCount: profile.Mediacount, ownerProfile: profile,
-                                          takewhile: postsTakewhile, possiblyPinned: 3, maxCount: maxCount);
-                        if (latestStamps != null && postsToDownload.FirstItem != null)
-                            latestStamps.SetLastPostTimestamp(profileName, postsToDownload.FirstItem.DateLocal);
                     }
                 });
             }

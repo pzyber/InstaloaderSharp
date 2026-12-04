@@ -444,6 +444,9 @@ so resume files get saved), and the `with` context managers are methods taking a
   message to check the account in a web browser.
 * Syntax errors in filters are reported as an error message (exit code 2) instead of a Python traceback.
 * Sets of profiles are processed in the order they were given rather than Instaloader's set order.
+* Each profile is downloaded in the order profile picture, metadata, highlights, posts, reels and tagged posts, and
+  then the stories of all profiles, as in Instaloader. Instaloader downloads the tagged posts, reels, highlights and
+  posts of each profile.
 * When Instagram answers the details of a post without the post, the error names the post and shows the start of
   Instagram's answer (*"Fetching Post metadata of ... failed: Instagram answered without the post: ..."*), instead
   of Instaloader's *"Fetching Post metadata failed."*. As in Instaloader, a download of tagged posts or reels stops
