@@ -63,6 +63,7 @@
     <Compile Include="ArgParserTests.cs" />
     <Compile Include="CompressionTests.cs" />
     <Compile Include="CookieJarTests.cs" />
+    <Compile Include="DownloadOrderTests.cs" />
     <Compile Include="ExpressionTests.cs" />
     <Compile Include="FormatTests.cs" />
     <Compile Include="HashingTests.cs" />

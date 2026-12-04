@@ -133,7 +133,7 @@ Targets of any kind can be mixed:
 InstaloaderSharp.exe --login YOUR-USERNAME --stories profile1 profile2 "#cats" :saved
 ```
 
-Hashtags, locations, single posts, `:feed`, `:stories`, `:saved` and metadata files are downloaded in the order given. Profiles are collected first and then downloaded one after the other, in the order given (`[1/2] Downloading profile profile1`). Stories of all profiles requested with `--stories` are downloaded together after the profiles.
+Hashtags, locations, single posts, `:feed`, `:stories`, `:saved` and metadata files are downloaded in the order given. Profiles are collected first and then downloaded one after the other, in the order given (`[1/2] Downloading profile profile1`). Each profile is downloaded in this order: profile picture, metadata, highlights, posts, reels and tagged posts. The stories of all profiles requested with `--stories` are downloaded together after the profiles.
 
 An error with one target does not stop the others: it is printed, the program continues with the next target, and all errors are repeated at the end. The [exit code](Command-line-options#exit-codes) is then 1.
 
