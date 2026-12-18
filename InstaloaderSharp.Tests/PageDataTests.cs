@@ -106,9 +106,10 @@ namespace InstaloaderSharp.Tests
             return new InstaloaderContext(sleep: false, quiet: true, maxConnectionAttempts: 1);
         }
 
-        private static InstaloaderContext WithSessionCookies(bool iphoneSupport = true)
+        private static InstaloaderContext WithSessionCookies(bool iphoneSupport = true, int maxConnectionAttempts = 1)
         {
-            var context = new InstaloaderContext(sleep: false, quiet: true, maxConnectionAttempts: 1, iphoneSupport: iphoneSupport);
+            var context = new InstaloaderContext(sleep: false, quiet: true, maxConnectionAttempts: maxConnectionAttempts,
+                                                 iphoneSupport: iphoneSupport);
             context.UpdateCookies(new[]
             {
                 new KeyValuePair<string, string>("sessionid", "1234%3Aabc%3A1"),
@@ -265,7 +266,7 @@ namespace InstaloaderSharp.Tests
             InstaloaderContext context = WithSessionCookies();
             context.Username = "someuser";
             Assert.AreEqual("someuser", Profile.OwnProfile(context).Username);
-            AssertRequests(HomePage, "/www.instagram.com/graphql/query");
+            AssertRequests(HomePage, "/www.instagram.com/api/graphql");
         }
 
         private const string SavedPosts = "/i.instagram.com/api/v1/feed/saved/posts/";
@@ -374,7 +375,7 @@ namespace InstaloaderSharp.Tests
                 : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Media + "]}},\"status\":\"ok\"}";
             InstaloaderContext context = WithSessionCookies();
             Assert.AreEqual("hello", OwnProfileOf(context).GetSavedPosts().Single().Caption);
-            AssertRequests(SavedPosts, HomePage, "/www.instagram.com/graphql/query");
+            AssertRequests(SavedPosts, HomePage, "/www.instagram.com/api/graphql");
         }
 
         [TestMethod]
@@ -420,6 +421,118 @@ namespace InstaloaderSharp.Tests
             });
             CollectionAssert.AreEqual(new[] { "AAA" }, seen);
             AssertRequests(SavedPosts);
+        }
+
+        private const string GraphqlQuery = "/www.instagram.com/graphql/query";
+        private const string ApiGraphql = "/www.instagram.com/api/graphql";
+        private const string ReelsAnswer =
+            "{\"data\":{\"fetch__XDTUserDict\":{\"clips_connection\":{\"edges\":[],\"page_info\":{\"has_next_page\":false}}}}}";
+
+        /// <summary>Redirects the given endpoints to the home page, as Instagram has for some accounts.</summary>
+        private static void RedirectToHomePage(params string[] redirected)
+        {
+            _answer = (path, response) =>
+            {
+                if (path == HomePage)
+                    return LoggedInHome;
+                if (redirected.Contains(path))
+                {
+                    response.StatusCode = 302;
+                    response.RedirectLocation = "https://www.instagram.com/";
+                    return "";
+                }
+                return path == ApiGraphql && redirected.Length == 0
+                    ? "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Media + "]}}}"
+                    : ReelsAnswer;
+            };
+        }
+
+        [TestMethod]
+        public void PostDetailsAreQueriedThroughApiGraphql()
+        {
+            RedirectToHomePage();
+            InstaloaderContext context = WithSessionCookies();
+            context.Username = "someuser";
+            Assert.AreEqual("hello", Post.FromShortcode(context, "BlWFBJxhBtI").Caption);
+            AssertRequests(HomePage, ApiGraphql);
+        }
+
+        [TestMethod]
+        public void QueryRedirectedToTheHomePageIsSentToApiGraphql()
+        {
+            RedirectToHomePage(GraphqlQuery);
+            InstaloaderContext context = WithSessionCookies();
+            context.Username = "someuser";
+            JObject answer = context.DocIdGraphqlQuery(Profile.ReelsDocId, Profile.ReelsQueryVariables("25025320"));
+            Assert.IsNotNull(Profile.ReelsConnection(answer));
+            // The tokens, the query, the redirect to the home page, and the query to api/graphql.
+            AssertRequests(HomePage, GraphqlQuery, HomePage, ApiGraphql);
+        }
+
+        [TestMethod]
+        public void QueryRedirectedToTheHomePageIsNotRetried()
+        {
+            RedirectToHomePage(GraphqlQuery, ApiGraphql);
+            InstaloaderContext context = WithSessionCookies(maxConnectionAttempts: 3);
+            context.Username = "someuser";
+            try
+            {
+                context.DocIdGraphqlQuery(Profile.ReelsDocId, Profile.ReelsQueryVariables("25025320"));
+                Assert.Fail("QueryRedirectedToHomePageException expected");
+            }
+            catch (QueryRedirectedToHomePageException err)
+            {
+                StringAssert.StartsWith(err.Message, "Instagram redirected https://www.instagram.com/api/graphql to its home page");
+            }
+            AssertRequests(HomePage, GraphqlQuery, HomePage, ApiGraphql, HomePage);
+        }
+
+        [TestMethod]
+        public void ReelsStopAtTheRedirectAndCanBeResumed()
+        {
+            // The profile and the list are loaded; the first reel is loaded by its post details, which are redirected.
+            int apiQueries = 0;
+            _answer = (path, response) =>
+            {
+                if (path == HomePage)
+                    return LoggedInHome;
+                if (path == ApiGraphql && ++apiQueries == 1)
+                    return "{\"data\":{\"user\":{\"pk\":\"25025320\",\"id\":\"25025320\",\"username\":\"someuser\"," +
+                           "\"is_private\":false}}}";
+                if (path == GraphqlQuery)
+                    return "{\"data\":{\"fetch__XDTUserDict\":{\"clips_connection\":{\"edges\":[{\"node\":{\"media\":" +
+                           "{\"code\":\"BlWFBJxhBtI\"}}}],\"page_info\":{\"has_next_page\":false}}}}}";
+                response.StatusCode = 302;
+                response.RedirectLocation = "https://www.instagram.com/";
+                return "";
+            };
+            string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "igsharp_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var loader = new Instaloader(sleep: false, quiet: true, maxConnectionAttempts: 3,
+                                             dirnamePattern: directory.Replace('\\', '/'));
+                loader.Context.UpdateCookies(new[]
+                {
+                    new KeyValuePair<string, string>("sessionid", "1234%3Aabc%3A1"),
+                    new KeyValuePair<string, string>("ds_user_id", "1234"),
+                    new KeyValuePair<string, string>("csrftoken", "token")
+                });
+                loader.Context.Username = "me";
+                var profile = new Profile(loader.Context, new JObject { { "id", "25025320" }, { "username", "someuser" } });
+                loader.Context.ErrorCatcher("Download reels of someuser", () => loader.DownloadReels(profile));
+                Assert.AreEqual(1, loader.Context.ErrorLog.Count, string.Join(" | ", loader.Context.ErrorLog));
+                StringAssert.StartsWith(loader.Context.ErrorLog[0], "Download reels of someuser: Instagram redirected");
+                // Not retried: the profile, the list, and the post details once.
+                AssertRequests(HomePage, ApiGraphql, GraphqlQuery, ApiGraphql, HomePage);
+                string[] files = System.IO.Directory.GetFiles(directory, "*", System.IO.SearchOption.AllDirectories);
+                Assert.AreEqual(1, files.Count(f => System.IO.Path.GetFileName(f).Contains("iterator_")),
+                                "resume information: " + string.Join(", ", files));
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(directory))
+                    System.IO.Directory.Delete(directory, true);
+            }
         }
 
         [TestMethod]

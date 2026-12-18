@@ -69,7 +69,10 @@ namespace InstaloaderSharp.Tests
                 else
                     // The post details and the media info have the media without pictures too.
                     ctx.Response.ContentType = "application/json";
+                if (path == "/www.instagram.com/")
+                    ctx.Response.ContentType = "text/html";
                 byte[] bytes = Encoding.UTF8.GetBytes(path.StartsWith("/x/") ? "file"
+                    : path == "/www.instagram.com/" ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}],[\"LSD\",[],{\"token\":\"lsd\"}],{\"IG_USER_EIMU\":\"17841\"}</script></html>"
                     : path.Contains("graphql") ? "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + _details + "]}},\"status\":\"ok\"}"
                     : "{}");
                 ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);

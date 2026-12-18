@@ -116,7 +116,7 @@ namespace InstaloaderSharp.Tests
             // Instagram listed a post of a profile with a carousel without image versions (candidates = []), on which
             // Instaloader fails with IndexError: list index out of range. Its post details contain the pictures.
             _answer = path => path == "/www.instagram.com/"
-                ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}]</script></html>"
+                ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}],[\"LSD\",[],{\"token\":\"lsd\"}],{\"IG_USER_EIMU\":\"17841\"}</script></html>"
                 : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Carousel(true) + "]}},\"status\":\"ok\"}";
             InstaloaderContext context = LoggedInContext();
             Post post = Post.FromIphoneStruct(context, PyJson.Loads(Carousel(false)).AsObject());
@@ -127,7 +127,7 @@ namespace InstaloaderSharp.Tests
             Assert.AreEqual(2, post.Mediacount);
             CollectionAssert.AreEqual(new List<string> { "https://x/1.jpg?stp=1", "https://x/2.jpg?stp=1" },
                                       nodes.Select(n => n.DisplayUrl).ToList());
-            CollectionAssert.AreEqual(new List<string> { "/www.instagram.com/", "/www.instagram.com/graphql/query" },
+            CollectionAssert.AreEqual(new List<string> { "/www.instagram.com/", "/www.instagram.com/api/graphql" },
                                       RequestsMade(), "only the post details, once");
             Assert.AreEqual(0, context.ErrorLog.Count, string.Join(", ", context.ErrorLog));
         }
@@ -136,7 +136,7 @@ namespace InstaloaderSharp.Tests
         public void CarouselWithoutPicturesInItsDetailsHasNoUrls()
         {
             _answer = path => path == "/www.instagram.com/"
-                ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}]</script></html>"
+                ? "<html><script>[\"DTSGInitialData\",[],{\"token\":\"dtsg\"}],[\"LSD\",[],{\"token\":\"lsd\"}],{\"IG_USER_EIMU\":\"17841\"}</script></html>"
                 : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Carousel(false) + "]}},\"status\":\"ok\"}";
             Post post = Post.FromIphoneStruct(LoggedInContext(), PyJson.Loads(Carousel(false)).AsObject());
             Assert.AreEqual(2, post.GetSidecarNodes().Count(n => n.DisplayUrl == null && n.VideoUrl == null));

@@ -279,7 +279,8 @@ namespace InstaloaderSharp
                         return;
                     }
                     JToken userId = _node.Get("id").Or(null) ?? _node.Get("pk");
-                    JObject result = _context.DocIdGraphqlQuery("27937681195819736", ProfileQueryVariables(userId));
+                    // Through api/graphql, as the web app does and Instaloader 4.16.1.
+                    JObject result = _context.DocIdGraphqlQuery("27937681195819736", ProfileQueryVariables(userId), webApi: true);
                     if (result == null)
                         throw new QueryReturnedNotFoundException("GraphQL query returned None");
                     JToken user = result.Get("data", new JObject()).Get("user");

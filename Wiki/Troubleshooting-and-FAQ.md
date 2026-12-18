@@ -88,6 +88,9 @@ Instagram refuses more and more requests without login. Log in; see [Logging in]
 **`HTTP redirect from https://www.instagram.com/graphql/query to https://www.instagram.com/` and no posts are downloaded.**
 This happens with Instaloader, and with older versions of InstaloaderSharp, when Instagram demands that queries look like its website's. Update to the [latest version](https://github.com/pzyber/InstaloaderSharp/releases) of InstaloaderSharp. If it happens with the latest version, your session may be invalid: import fresh cookies with `--load-cookies`.
 
+**`Instagram redirected https://www.instagram.com/api/graphql to its home page`.**
+Instagram refuses the account's queries for a while, often after a large download. The list it happened in (for example the reels) stops, and the program goes on with the next one. Let the account rest, preferably for some hours, and run the same command again: the list resumes where it stopped.
+
 ## Profiles and posts
 
 **`Profile ... does not exist.`**
