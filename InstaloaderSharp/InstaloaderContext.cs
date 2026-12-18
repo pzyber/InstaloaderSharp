@@ -764,6 +764,14 @@ namespace InstaloaderSharp
                     throw new TooManyRequestsException(ResponseError(resp));
                 if (resp.StatusCode != 200)
                     throw new ConnectionException(ResponseError(resp));
+                // Instagram redirects the logged-in queries of some accounts to its home page, for a while or for some
+                // queries only. Retrying them right away is refused as well (Instaloader retries them).
+                if ((isDocIdQuery || isGraphqlQuery) && redirectedTo.Contains("https://www.instagram.com/") &&
+                    (IsLoggedIn || !string.IsNullOrEmpty(sess.Cookies.Get("sessionid"))) &&
+                    (resp.Headers.Get("Content-Type") ?? "").StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+                    throw new QueryRedirectedToHomePageException(string.Format(
+                        "Instagram redirected https://{0}/{1} to its home page, as it does with queries that it refuses for " +
+                        "a while. Try again later; an interrupted download resumes where it stopped.", host, path));
                 // Instagram answers the queries of a flagged account with a verification page (a captcha) instead
                 // of data, without redirecting them. Instaloader retries them and goes on with the next targets,
                 // which get the same page, and which Instagram counts against the account; the verification only
@@ -780,7 +788,8 @@ namespace InstaloaderSharp
                     throw new ConnectionException(ResponseError(resp));
                 return respJson.AsObject();
             }
-            catch (Exception err) when (err is ConnectionException || err is JsonDecodeError || err is RequestException)
+            catch (Exception err) when ((err is ConnectionException && !(err is QueryRedirectedToHomePageException)) ||
+                                        err is JsonDecodeError || err is RequestException)
             {
                 string errorString = string.Format("JSON Query to {0}: {1}", path, err.Message);
                 if (attempt == MaxConnectionAttempts)
@@ -897,6 +906,13 @@ namespace InstaloaderSharp
                 try
                 {
                     respJson = GetJson(webApi ? "api/graphql" : "graphql/query", form, session: tmpsession, usePost: true);
+                }
+                catch (QueryRedirectedToHomePageException) when (!webApi && IsLoggedIn)
+                {
+                    // Instagram has redirected logged-in queries to graphql/query to its home page for some accounts,
+                    // and answered the same queries to the web app's api/graphql.
+                    Log("Sending the query to api/graphql instead.");
+                    return DocIdGraphqlQuery(docId, variables, referer, friendlyName, webApi: true);
                 }
                 catch (ConnectionException)
                 {

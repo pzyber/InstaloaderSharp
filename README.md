@@ -484,12 +484,17 @@ so resume files get saved), and the `with` context managers are methods taking a
   other values (e.g. `:` becomes `：`). Instaloader leaves them unchanged and fails with
   `OSError: [Errno 22] Invalid argument`. Path separators from formats are kept, so `{date_utc:%Y/%m}`
   still creates subdirectories.
-* Logged-in GraphQL queries (reels, tagged posts, post details, profile details, further pages of `:feed`) are
-  sent the way Instagram's website sends them: with the session's request token (`fb_dtsg`), the query's name
-  and the browser's `Sec-Fetch-*` headers. Since October 2026, Instagram redirects queries without them to its
-  home page for some accounts (*"HTTP redirect from https://www.instagram.com/graphql/query to
-  https://www.instagram.com/"*). Instaloader sends profile posts, and since 4.16.1 post and profile details, the
-  website's way too (through `api/graphql`), but its other logged-in queries (such as reels) without these fields.
+* Logged-in GraphQL queries (reels, tagged posts, further pages of `:feed`) are sent the way Instagram's website
+  sends them: with the session's request token (`fb_dtsg`), the query's name and the browser's `Sec-Fetch-*`
+  headers. Since October 2026, Instagram redirects queries without them to its home page for some accounts
+  (*"HTTP redirect from https://www.instagram.com/graphql/query to https://www.instagram.com/"*). Profile posts, post
+  details and profile details are sent through the website's `api/graphql`, as in Instaloader 4.16.1, which sends
+  its other logged-in queries (such as reels) without these fields.
+* A logged-in query that Instagram redirects to its home page is sent once more through `api/graphql`, which
+  Instagram has answered for accounts whose queries to `graphql/query` it redirected. If that is redirected too,
+  the list (for example the reels) stops at once with *"Instagram redirected ... to its home page"*, the resume
+  information is saved, and the program goes on with the next list. Instaloader retries such queries, which are
+  refused again and count against the account.
 * The login is checked by asking Instagram's app interface which user the session belongs to
   (`api/v1/accounts/current_user/`), with one request. Instaloader 4.16.1 checks it with two, Instagram's home page
   and the profile query. Those are used as a fallback, and with `--no-iphone`.

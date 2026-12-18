@@ -97,6 +97,17 @@ namespace InstaloaderSharp
         public PostChangedException(string message) : base(message) { }
     }
 
+    /// <summary>
+    /// Instagram redirected a logged-in query to its home page, as it does with the queries of an account that it
+    /// refuses for a while. It is not retried, since a retry is refused as well and counts against the account.
+    /// </summary>
+    public class QueryRedirectedToHomePageException : ConnectionException
+    {
+        public QueryRedirectedToHomePageException() { }
+        public QueryRedirectedToHomePageException(string message) : base(message) { }
+        public QueryRedirectedToHomePageException(string message, Exception inner) : base(message, inner) { }
+    }
+
     public class QueryReturnedNotFoundException : ConnectionException
     {
         public QueryReturnedNotFoundException() { }

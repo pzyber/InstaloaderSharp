@@ -346,7 +346,10 @@ namespace InstaloaderSharp
                 {
                     { "shortcode", Shortcode },
                     { "__relay_internal__pv__PolarisAIGMMediaWebLabelEnabledrelayprovider", false }
-                });
+                },
+                // As the web app does, and Instaloader 4.16.1. Instagram has redirected the query to graphql/query to its
+                // home page for some accounts.
+                webApi: true);
             JToken webInfo = resp.Get("data").Or(new JObject()).Get("xdt_api__v1__media__shortcode__web_info").Or(new JObject());
             JToken items = webInfo.Get("items");
             if (items == null || !items.Truthy)
