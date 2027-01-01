@@ -1,7 +1,7 @@
 {
     "instaloader": {
         "node_type": "Post",
-        "version": "4.16.1"
+        "version": "4.16.2"
     },
     "node": {
         "__typename": "GraphSidecar",

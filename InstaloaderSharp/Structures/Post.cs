@@ -75,12 +75,16 @@ namespace InstaloaderSharp
                 { "date", media["taken_at"] },
                 { "caption", !caption.IsNone() ? caption.Get("text") ?? JValue.Null : JValue.Null },
                 { "title", media.Get("title") ?? JValue.Null },
-                { "viewer_has_liked", media["has_liked"] },
-                { "edge_media_preview_like", new JObject { { "count", media["like_count"] } } },
                 { "accessibility_caption", media.Get("accessibility_caption") ?? JValue.Null },
                 { "comments", media.Get("comment_count") ?? JValue.Null },
                 { "iphone_struct", media }
             };
+            // Missing for some media, e.g. saved ads (as in Instaloader 4.16.2). If left out here, they are looked up in
+            // the post details when needed.
+            if (media.ContainsKey("has_liked"))
+                fakeNode["viewer_has_liked"] = media["has_liked"];
+            if (media.ContainsKey("like_count"))
+                fakeNode["edge_media_preview_like"] = new JObject { { "count", media["like_count"] } };
             // Instagram has listed posts without image versions (an empty list of candidates), on which Instaloader
             // fails with IndexError. The missing fields are then looked up in the post details.
             string displayUrl = FirstCandidateUrl(media);
@@ -480,13 +484,13 @@ namespace InstaloaderSharp
                 if (_ownerProfile == null)
                 {
                     JObject ownerStruct;
-                    if (_node["owner"].ContainsKey("username"))
+                    if (_node.Get("owner").Or(new JObject()).ContainsKey("username"))
                     {
                         ownerStruct = (JObject)_node["owner"];
                     }
                     else
                     {
-                        // Sometimes, the 'owner' structure does not contain the username, only the user's ID. In that
+                        // Sometimes, the 'owner' structure is missing or does not contain the username. In that
                         // case, this call triggers downloading of the complete Post metadata struct, where the owner
                         // username is contained.
                         // Note that we cannot use Profile.FromId() here since that would lead us into a recursion.
