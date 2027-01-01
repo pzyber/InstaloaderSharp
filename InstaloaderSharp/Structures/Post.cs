@@ -999,13 +999,39 @@ namespace InstaloaderSharp
         private IEnumerable<Profile> GetLikesImpl()
         {
             if (Likes == 0)
-                // Avoid doing additional requests if there are no comments
+                // Avoid doing additional requests if there are no likes
                 yield break;
-            // Up to 99 likes, as in Instaloader 4.15.5; its previous query is no longer answered.
-            JObject data = _context.GetJson(string.Format(System.Globalization.CultureInfo.InvariantCulture, "api/v1/media/{0}/likers/", Mediaid),
-                                            new JObject());
-            foreach (JToken user in data.Get("users", new JArray()).AsIterable())
-                yield return new Profile(_context, (JObject)user);
+            JToken users = LoadLikers().Get("users");
+            if (users.IsNone())
+                throw new BadResponseException(string.Format("Instagram's response to the likes of {0} contains no users.", this));
+            foreach (JToken user in users.AsIterable())
+            {
+                JObject node = user.AsObject().Copy();
+                if (node.Get("id").IsNone())
+                    node["id"] = node["pk"];
+                yield return new Profile(_context, node);
+            }
+        }
+
+        /// <summary>
+        /// The users who like the post (up to about 100) from the app's interface. That of the web app, which Instaloader
+        /// uses, is answered with 404; it is used when the app does not answer, and with --no-iphone.
+        /// </summary>
+        private JObject LoadLikers()
+        {
+            string path = string.Format(System.Globalization.CultureInfo.InvariantCulture, "api/v1/media/{0}/likers/", Mediaid);
+            if (_context.IphoneSupport)
+            {
+                try
+                {
+                    return _context.GetIphoneJson(path, new JObject());
+                }
+                catch (Exception err) when (err is QueryReturnedBadRequestException || err is ConnectionException)
+                {
+                    _context.Error(string.Format("Unable to fetch the likes of {0} from the app: {1}", this, err.Message));
+                }
+            }
+            return _context.GetJson(path, new JObject());
         }
 
         /// <summary>Whether Post is a sponsored post, equivalent to non-empty <see cref="SponsorUsers"/>.</summary>
