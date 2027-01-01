@@ -475,6 +475,9 @@ so resume files get saved), and the `with` context managers are methods taking a
   request in a test (about two, between suggestions).
 * `:stories` (the stories of all accounts you follow) works again. The list of accounts with stories comes
   from the app's story tray (`api/v1/feed/reels_tray/`) instead of a query that Instagram no longer answers.
+* The likes of a post (`Post.GetLikes()`, in library use) are retrieved from Instagram's app interface. Instaloader
+  asks the website's interface for them, which answers 404; it is used when the app does not answer, and with
+  `--no-iphone`.
 * Followers and followees (`@profile`, `Profile.GetFollowers()`/`GetFollowees()`) are retrieved with the
   friendships API of Instagram's web app; Instaloader's query returns no profiles anymore.
 * `Profile.GetFollowedHashtags()` returns an empty list, since Instagram removed following hashtags in

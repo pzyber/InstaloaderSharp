@@ -448,6 +448,69 @@ namespace InstaloaderSharp.Tests
             CollectionAssert.AreEqual(new[] { "empty cors same-origin", "empty cors same-origin" }, SecFetch);
         }
 
+        private const string AppLikers = "/i.instagram.com/api/v1/media/1825668768391764808/likers/";
+        private const string WebLikers = "/www.instagram.com/api/v1/media/1825668768391764808/likers/";
+
+        /// <summary>A post with the given number of likes, whose details are known.</summary>
+        private static Post LikedPost(InstaloaderContext context, int likes = 2)
+        {
+            context.Username = "someuser";
+            return new Post(context, new JObject
+            {
+                { "shortcode", "BlWFBJxhBtI" }, { "id", "1825668768391764808" },
+                { "edge_media_preview_like", new JObject { { "count", likes } } }
+            });
+        }
+
+        [TestMethod]
+        public void LikesComeFromTheApp()
+        {
+            _answer = (path, response) =>
+                "{\"users\":[{\"pk\":5,\"username\":\"a\"},{\"pk\":\"6\",\"id\":\"6\",\"username\":\"b\"}],\"status\":\"ok\"}";
+            InstaloaderContext context = WithSessionCookies();
+            List<Profile> likes = LikedPost(context).GetLikes().ToList();
+            CollectionAssert.AreEqual(new[] { "a", "b" }, likes.Select(p => p.Username).ToList());
+            CollectionAssert.AreEqual(new[] { 5L, 6L }, likes.Select(p => p.Userid).ToList());
+            AssertRequests(AppLikers);
+            Assert.AreEqual(0, context.ErrorLog.Count);
+        }
+
+        [TestMethod]
+        public void LikesFallBackToTheWebsite()
+        {
+            _answer = (path, response) =>
+            {
+                if (path == AppLikers)
+                    response.StatusCode = 404;
+                return "{\"users\":[{\"pk\":\"5\",\"username\":\"a\"}],\"status\":\"ok\"}";
+            };
+            InstaloaderContext context = WithSessionCookies();
+            Assert.AreEqual("a", LikedPost(context).GetLikes().Single().Username);
+            AssertRequests(AppLikers, WebLikers);
+            Assert.AreEqual(1, context.ErrorLog.Count);
+
+            lock (Requests)
+                Requests.Clear();
+            Assert.AreEqual("a", LikedPost(WithSessionCookies(iphoneSupport: false)).GetLikes().Single().Username);
+            AssertRequests(WebLikers);
+        }
+
+        [TestMethod]
+        public void NoLikesTakeNoRequest()
+        {
+            _answer = (path, response) => "{}";
+            Assert.AreEqual(0, LikedPost(WithSessionCookies(), likes: 0).GetLikes().Count());
+            AssertRequests();
+        }
+
+        [TestMethod]
+        [ExpectedException(typeof(BadResponseException))]
+        public void LikesWithoutUsersAreAnError()
+        {
+            _answer = (path, response) => "{\"status\":\"ok\"}";
+            LikedPost(WithSessionCookies()).GetLikes().Count();
+        }
+
         [TestMethod]
         public void WebRequestsToTheApiIdentifyAsScriptRequests()
         {

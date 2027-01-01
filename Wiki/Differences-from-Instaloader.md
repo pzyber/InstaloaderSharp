@@ -15,6 +15,7 @@ InstaloaderSharp follows Instaloader closely, but it puts working correctly befo
 |---|---|---|
 | `:feed` | Pages through the app's timeline (`api/v1/feed/timeline/`), which returned about two posts per request in a test, between suggestions | Loads the feed the way Instagram's website does: the first page from the home page, further pages with the query the home page declares, which returns the same posts with fewer requests. Instagram's suggested posts from accounts you do not follow are skipped |
 | `:stories` | Uses a query for the list of accounts with stories that Instagram no longer answers | Gets the list from the app's story tray (`api/v1/feed/reels_tray/`) |
+| Likes of a post (`Post.GetLikes()` in library use) | Asks the website's interface, which answers `404 Not Found` | Asks the app's interface; the website's is used when the app does not answer, and with `--no-iphone` |
 | Followers and followees (`@profile`, `Profile.GetFollowers()`, `GetFollowees()`) | Its query returns no profiles | Uses the friendships interface of Instagram's web app |
 | Geotags (`--geotags`) | Fails with `KeyError: 'id'`: Instagram now names the location ID `pk` and no longer provides `slug` and `has_public_page`; the fallback lookup returns no data either | Works, also without logging in. In saved metadata, a post's location has no `slug` |
 | `--igtv` | Fails with `KeyError: 'edges'` | Reports that Instagram has retired IGTV; former IGTV videos are downloaded as posts and reels. Lists that Instagram returns without items are treated as empty instead of failing |
