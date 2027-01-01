@@ -4,7 +4,7 @@ A C# / .NET Framework version of [Instaloader](https://instaloader.github.io/).
 It downloads pictures and videos along with their captions and other metadata from Instagram: whole
 profiles, single posts, hashtags, locations, your feed, your saved posts, stories and highlights.
 
-This version of InstaloaderSharp, targets compatibility with Instaloader 4.16.1 but might be compatible with later versions.
+This version of InstaloaderSharp, targets compatibility with Instaloader 4.16.2 but might be compatible with later versions.
 
 No previous knowledge of Instaloader is needed to use it; this document covers everything from a first
 download to the advanced options.
@@ -413,7 +413,7 @@ InstaloaderSharp and Instaloader can be used on the same download folders, in ei
 The command line should behave the same too (options, abbreviations, help output, error messages and exit codes).
 
 JSON metadata and resume files record the Instaloader version they were written with. InstaloaderSharp
- writes `"version": "4.16.1"` there (the Instaloader version it targets), not its own
+ writes `"version": "4.16.2"` there (the Instaloader version it targets), not its own
 version number, so its files should be identical to those of Instaloader.
 
 ## Library use
@@ -541,9 +541,9 @@ so resume files get saved), and the `with` context managers are methods taking a
   still used when the app does not answer, and with `--no-iphone`. Since the items come from the app, their saved
   metadata has fewer GraphQL fields; the app's complete item is in `iphone_struct`, as before.
 * Saved posts (`:saved`) are loaded from the app's list (`api/v1/feed/saved/posts/`), without loading the own
-  profile first. Instaloader uses a GraphQL query that Instagram redirects to its home page for some accounts (also
-  in 4.16.1); it is still used when the app does not answer, and with `--no-iphone`. An interrupted `:saved`
-  download cannot be resumed with Instaloader, or the other way round.
+  profile first. The website's list of the same name, which Instaloader uses since 4.16.2, is used when the app does
+  not answer, and with `--no-iphone`. An interrupted `:saved` download can be resumed; Instaloader starts it again
+  from the beginning.
 * Highlights whose items Instagram refuses to list with Instaloader's query (400 "invalid request") are
   downloaded too. If retrieving one highlight fails, the other highlights are downloaded; Instaloader stops
   downloading the profile's highlights then.

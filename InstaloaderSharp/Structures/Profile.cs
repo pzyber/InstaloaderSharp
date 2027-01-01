@@ -692,41 +692,40 @@ namespace InstaloaderSharp
             if (Username != _context.Username)
                 throw new LoginRequiredException(string.Format("Login as {0} required to get that profile's saved posts.", Username));
 
-            // Instaloader's GraphQL query below is redirected to Instagram's home page for some accounts (also in
-            // Instaloader 4.16.1); it is used when the app does not answer, and with --no-iphone.
+            // The web app's list, which Instaloader 4.16.2 uses, is the same. It is used when the app does not answer, and
+            // with --no-iphone. Instagram refuses the GraphQL query used before (query_hash
+            // f883d95537fbcd400f466f63d42bd8a1) with 400 "feedback_required", or redirects it to its home page.
             if (_context.IphoneSupport && _context.IsLoggedIn)
             {
                 try
                 {
-                    return new NodeIterator<Post>(_context, SavedPostsPath, LoadSavedPostsPage, SavedPostFromIphoneItem);
+                    return new NodeIterator<Post>(_context, SavedPostsPath, after => LoadSavedPostsPage(after, true),
+                                                  SavedPostFromIphoneItem);
                 }
                 catch (Exception err) when (err is QueryReturnedBadRequestException || err is ConnectionException)
                 {
                     _context.Error(string.Format("Unable to fetch the saved posts from the app: {0}", err.Message));
                 }
             }
-            return new NodeIterator<Post>(
-                _context,
-                "f883d95537fbcd400f466f63d42bd8a1",
-                d => (JObject)d["data"]["user"]["edge_saved_media"],
-                n => new Post(_context, n),
-                new JObject { { "id", Userid } },
-                string.Format("https://www.instagram.com/{0}/", Username));
+            return new NodeIterator<Post>(_context, SavedPostsPath, after => LoadSavedPostsPage(after, false),
+                                          SavedPostFromIphoneItem);
         }
 
         private const string SavedPostsPath = "api/v1/feed/saved/posts/";
 
-        /// <summary>A page of the app's list of the saved posts, in the form of a GraphQL connection.</summary>
+        /// <summary>A page of the list of the saved posts, in the form of a GraphQL connection.</summary>
         /// <param name="after">The cursor of the page, or null for the first page.</param>
-        private JObject LoadSavedPostsPage(string after)
+        /// <param name="fromApp">Whether to ask the app's interface or that of the web app.</param>
+        private JObject LoadSavedPostsPage(string after, bool fromApp)
         {
             var cursors = new HashSet<string>(StringComparer.Ordinal);
             while (true)
             {
                 if (after != null)
                     cursors.Add(after);
-                JObject page = _context.GetIphoneJson(SavedPostsPath,
-                                                      after == null ? new JObject() : new JObject { { "max_id", after } });
+                JObject parameters = after == null ? new JObject() : new JObject { { "max_id", after } };
+                JObject page = fromApp ? _context.GetIphoneJson(SavedPostsPath, parameters)
+                                       : _context.GetJson(SavedPostsPath, parameters);
                 var edges = new JArray();
                 foreach (JToken item in page.Get("items").Or(new JArray()).AsIterable())
                 {

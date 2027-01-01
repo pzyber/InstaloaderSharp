@@ -667,10 +667,20 @@ namespace InstaloaderSharp
                     _rateController.WaitBeforeQuery("other");
                 Response resp;
                 string url = string.Format("https://{0}/{1}", host, path);
+                // Identify as a script request of the web app, as Instaloader 4.16.2 does. Otherwise, Instagram answers
+                // api/v1 (followers, followees, likes, saved posts) with a web page rather than with data.
+                HttpHeaders headers = host == "www.instagram.com" && path.StartsWith("api/", StringComparison.Ordinal)
+                    ? new HttpHeaders
+                    {
+                        { "Sec-Fetch-Dest", "empty" },
+                        { "Sec-Fetch-Mode", "cors" },
+                        { "Sec-Fetch-Site", "same-origin" }
+                    }
+                    : null;
                 if (usePost)
-                    resp = sess.Post(url, parameters, allowRedirects: false);
+                    resp = sess.Post(url, parameters, headers, allowRedirects: false);
                 else
-                    resp = sess.Get(url, parameters, allowRedirects: false);
+                    resp = sess.Get(url, parameters, headers, allowRedirects: false);
                 if (FatalStatusCodes.Contains(resp.StatusCode))
                 {
                     string redirect = resp.Headers.ContainsKey("location")
@@ -978,8 +988,8 @@ namespace InstaloaderSharp
 
         /// <summary>
         /// Sends a query to the web app's api/graphql endpoint as the web app does (as Instaloader 4.16 does): with the
-        /// tokens of its pages (fb_dtsg, lsd and the account ID av), lsd also as X-FB-LSD header, and the Sec-Fetch-*
-        /// headers of a script request.
+        /// tokens of its pages (fb_dtsg, lsd and the account ID av), and lsd also as X-FB-LSD header. GetJson() adds the
+        /// Sec-Fetch-* headers of a script request.
         /// </summary>
         private void AddWebApiFields(Session tmpsession, JObject form)
         {
@@ -994,9 +1004,6 @@ namespace InstaloaderSharp
                     throw new BadResponseException(string.Format("The start page did not contain the token {0}.", pattern.Key));
             }
             tmpsession.Headers["X-FB-LSD"] = tokens["lsd"];
-            tmpsession.Headers["Sec-Fetch-Dest"] = "empty";
-            tmpsession.Headers["Sec-Fetch-Mode"] = "cors";
-            tmpsession.Headers["Sec-Fetch-Site"] = "same-origin";
         }
 
         /// <summary>

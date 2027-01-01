@@ -13,7 +13,7 @@ namespace InstaloaderSharp.Tests
 {
     /// <summary>
     /// Posts and profiles loaded from their pages when not logged in, the login check and the own profile (the changes
-    /// of Instaloader 4.16.1), answered by a local server in place of Instagram (no internet access needed).
+    /// of Instaloader 4.16.1 and 4.16.2), answered by a local server in place of Instagram (no internet access needed).
     /// </summary>
     [TestClass]
     public class PageDataTests
@@ -31,6 +31,9 @@ namespace InstaloaderSharp.Tests
         private static HttpListener _listener;
         private static string _base;
         private static readonly List<string> Requests = new List<string>();
+
+        /// <summary>The Sec-Fetch-Dest, -Mode and -Site headers of each request.</summary>
+        private static readonly List<string> SecFetch = new List<string>();
         private static Func<string, HttpListenerResponse, string> _answer;
 
         /// <summary>If set, answers the requests instead of _answer.</summary>
@@ -71,7 +74,10 @@ namespace InstaloaderSharp.Tests
                 }
                 string path = ctx.Request.Url.AbsolutePath;
                 lock (Requests)
+                {
                     Requests.Add(path);
+                    SecFetch.Add(string.Join(" ", new[] { "Dest", "Mode", "Site" }.Select(h => ctx.Request.Headers["Sec-Fetch-" + h])));
+                }
                 string body = (_answerRequest != null ? _answerRequest(ctx.Request) : _answer(path, ctx.Response)) ?? "";
                 ctx.Response.ContentType = body.StartsWith("<") ? "text/html" : "application/json";
                 byte[] bytes = Encoding.UTF8.GetBytes(body);
@@ -84,7 +90,10 @@ namespace InstaloaderSharp.Tests
         public void SendToLocalServer()
         {
             lock (Requests)
+            {
                 Requests.Clear();
+                SecFetch.Clear();
+            }
             _answerRequest = null;
             Session.SendToForTests = url => _base + url.Substring("https://".Length);
         }
@@ -367,38 +376,90 @@ namespace InstaloaderSharp.Tests
             Assert.AreEqual(1, repeating.ErrorLog.Count);
         }
 
-        [TestMethod]
-        public void SavedPostWithMissingFieldsIsLoadedFromItsDetails()
+        private static void AnswerSavedItemAndItsDetails(string item)
         {
-            _answerRequest = request => request.Url.AbsolutePath == SavedPosts ? SavedPage(SavedItem("BlWFBJxhBtI", ""), null)
+            _answerRequest = request => request.Url.AbsolutePath == SavedPosts ? SavedPage(item, null)
                 : request.Url.AbsolutePath == HomePage ? LoggedInHome
                 : "{\"data\":{\"xdt_api__v1__media__shortcode__web_info\":{\"items\":[" + Media + "]}},\"status\":\"ok\"}";
-            InstaloaderContext context = WithSessionCookies();
-            Assert.AreEqual("hello", OwnProfileOf(context).GetSavedPosts().Single().Caption);
-            AssertRequests(SavedPosts, HomePage, "/www.instagram.com/api/graphql");
         }
 
         [TestMethod]
-        public void SavedPostsFallBackToTheQuery()
+        public void SavedPostWithoutLikesIsListedWithoutItsDetails()
         {
-            const string answer = "{\"data\":{\"user\":{\"edge_saved_media\":{\"count\":0,\"edges\":[],\"page_info\":" +
-                                  "{\"has_next_page\":false,\"end_cursor\":null}}}},\"status\":\"ok\"}";
+            // As saved ads: has_liked and like_count are looked up in the post details only when they are needed.
+            AnswerSavedItemAndItsDetails(SavedItem("BlWFBJxhBtI", ""));
+            Post post = OwnProfileOf(WithSessionCookies()).GetSavedPosts().Single();
+            Assert.AreEqual("https://x/BlWFBJxhBtI.jpg", post.Url);
+            Assert.AreEqual("otheruser", post.OwnerUsername);
+            AssertRequests(SavedPosts);
+            Assert.AreEqual(1L, post.Likes);
+            AssertRequests(SavedPosts, HomePage, ApiGraphql);
+        }
+
+        [TestMethod]
+        public void SavedPostWithoutUserTakesItsOwnerFromTheDetails()
+        {
+            string item = SavedItem("BlWFBJxhBtI");
+            item = item.Substring(0, item.IndexOf(",\"user\"", StringComparison.Ordinal)) + "}}";
+            AnswerSavedItemAndItsDetails(item);
+            Post post = OwnProfileOf(WithSessionCookies()).GetSavedPosts().Single();
+            AssertRequests(SavedPosts);
+            Assert.AreEqual("someuser", post.OwnerUsername);
+            AssertRequests(SavedPosts, HomePage, ApiGraphql);
+        }
+
+        [TestMethod]
+        public void SavedPostWithIncompleteUserIsLoadedFromItsDetails()
+        {
+            AnswerSavedItemAndItsDetails(SavedItem("BlWFBJxhBtI").Replace("\"is_private\":false,", ""));
+            Assert.AreEqual("hello", OwnProfileOf(WithSessionCookies()).GetSavedPosts().Single().Caption);
+            AssertRequests(SavedPosts, HomePage, ApiGraphql);
+        }
+
+        private const string WebSavedPosts = "/www.instagram.com/api/v1/feed/saved/posts/";
+
+        [TestMethod]
+        public void SavedPostsFallBackToTheWebList()
+        {
             _answer = (path, response) =>
             {
-                if (path != SavedPosts)
-                    return answer;
+                if (path == WebSavedPosts)
+                    return SavedPage(SavedItem("AAA"), null);
                 response.StatusCode = 404;
                 return "{}";
             };
             InstaloaderContext context = WithSessionCookies();
-            Assert.AreEqual(0, OwnProfileOf(context).GetSavedPosts().Count());
-            AssertRequests(SavedPosts, "/www.instagram.com/graphql/query");
+            Assert.AreEqual("AAA", OwnProfileOf(context).GetSavedPosts().Single().Shortcode);
+            AssertRequests(SavedPosts, WebSavedPosts);
             Assert.AreEqual(1, context.ErrorLog.Count);
+        }
 
-            lock (Requests)
-                Requests.Clear();
-            Assert.AreEqual(0, OwnProfileOf(WithSessionCookies(iphoneSupport: false)).GetSavedPosts().Count());
-            AssertRequests("/www.instagram.com/graphql/query");
+        [TestMethod]
+        public void SavedPostsWithoutAppComeFromTheWebList()
+        {
+            AnswerSavedPages(new Dictionary<string, string>
+            {
+                { "", SavedPage(SavedItem("AAA"), "c1") }, { "c1", SavedPage(SavedItem("BBB"), null) }
+            });
+            List<Post> posts = OwnProfileOf(WithSessionCookies(iphoneSupport: false)).GetSavedPosts().ToList();
+            CollectionAssert.AreEqual(new[] { "AAA", "BBB" }, posts.Select(p => p.Shortcode).ToList());
+            Assert.AreEqual("https://x/BBB.jpg", posts[1].Url);
+            AssertRequests(WebSavedPosts, WebSavedPosts);
+            CollectionAssert.AreEqual(new[] { "empty cors same-origin", "empty cors same-origin" }, SecFetch);
+        }
+
+        [TestMethod]
+        public void WebRequestsToTheApiIdentifyAsScriptRequests()
+        {
+            // Without these headers, Instagram answers api/v1 with a web page.
+            _answer = (path, response) => path == HomePage ? LoggedInHome : path == ApiGraphql ? ProfileAnswer
+                : "{\"users\":[{\"pk\":\"5\",\"username\":\"followee\"}],\"status\":\"ok\"}";
+            InstaloaderContext context = WithSessionCookies();
+            context.Username = "someuser";
+            var profile = new Profile(context, new JObject { { "id", "1234" }, { "username", "someuser" } });
+            Assert.AreEqual("followee", profile.GetFollowees().Single().Username);
+            AssertRequests(HomePage, ApiGraphql, "/www.instagram.com/api/v1/friendships/1234/following/");
+            CollectionAssert.AreEqual(new[] { "document navigate none", "empty cors same-origin", "empty cors same-origin" }, SecFetch);
         }
 
         [TestMethod]
